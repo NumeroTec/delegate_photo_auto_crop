@@ -59,5 +59,10 @@ def create_app():
 
 if __name__ == '__main__':
     flask_app = create_app()
-    # Run in debug mode for development
-    flask_app.run(host='0.0.0.0', port=5010, debug=True)
+    # Safe defaults for live: localhost only (Apache proxies to 127.0.0.1:5010)
+    # and no debugger. For local development set FLASK_DEBUG=1 in .env.
+    flask_app.run(
+        host=os.getenv('APP_HOST', '127.0.0.1'),
+        port=int(os.getenv('APP_PORT', 5010)),
+        debug=os.getenv('FLASK_DEBUG', '0') == '1',
+    )
