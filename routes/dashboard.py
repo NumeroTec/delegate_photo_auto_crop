@@ -1,10 +1,12 @@
 from flask import Blueprint, render_template, current_app, redirect, url_for, request, session, flash, jsonify
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import os
 from db.database import get_connection
 from services.photo_service import get_all_delegates, build_photo_url, download_image
 from services.conference_service import get_active_upcoming_conferences, get_conference_by_id, get_registration_stats
 from services.face_detector import detect_face
+from routes.page_values import forget_page_values
 from services.crop_service import generate_passport_crop, is_passport_photo, copy_as_good
 from config import Config
 from routes import state as conf_state
@@ -167,6 +169,89 @@ def _looks_like_app_file(record):
         return False
 
 
+# Failure reasons that need a person, and their counter on the dashboard
+_REVIEW_COUNTERS = {'NO_FACE': 'no_face', 'MULTIPLE_FACES': 'multiple_faces', 'LOW_CONFIDENCE': 'low_confidence'}
+
+
+def _mark_done(app, conf_schema, record):
+    """An already-cropped app file still flagged pending (0): flip it to done (2)."""
+    try:
+        if int(record.get('profile_photo_status') or 0) != 0:
+            return
+        conn = get_connection(database=conf_schema)
+        try:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE delegates SET profile_photo_status=%s WHERE delegate_id=%s AND profile_photo_status=0", (2, record['delegate_id']))
+            conn.commit()
+        finally:
+            conn.close()
+        record['profile_photo_status'] = 2
+    except Exception as e:
+        app.logger.warning(f"Skip-path flag flip failed for {record.get('delegate_id')}: {e}")
+
+
+def _process_photo(app, record, conf_schema, conf_key, force):
+    """Download and crop ONE photo. Returns (entry, names of counters to add 1 to).
+
+    Runs in several threads at once, so it must not touch the job's counters;
+    processing_worker does that.
+    """
+    delegate_id = record['delegate_id']
+    url = build_photo_url(record['del_img_path'], record['del_img_filename'])
+    # A hand crop waiting for upload is never replaced by an auto crop
+    if not force and conf_state.is_manual_crop(conf_key, delegate_id, record['del_img_filename']):
+        preview_dir, _good, original_dir = conf_state.conf_dirs(conf_key)
+        original = os.path.join(original_dir, f"{delegate_id}_original{os.path.splitext(url or '')[1]}")
+        if not os.path.exists(original):
+            original = download_image(url, delegate_id, conf_key=conf_key)
+        return _new_entry(url, original, os.path.join(preview_dir, f"{delegate_id}.jpg"), 'MANUAL_UPDATED',
+                          'manual crop 354x455', None, None, record), ('manual_updated',)
+    local_path = download_image(url, delegate_id, conf_key=conf_key)
+    if not local_path:
+        return _new_entry(url, None, None, 'FAILED', 'IMAGE_DOWNLOAD_ERROR', None, None, record), ('failed', 'errors')
+
+    # Photos uploaded by THIS app are not cropped again (else GOOD flips back
+    # to AUTO_UPDATED). The filename alone is not proof of the right size
+    # (legacy uploads can be 354x472), so the size must match exactly too.
+    # Raw registration uploads go through the normal crop below.
+    if (not force and (_is_app_uploaded(record, conf_key) or _looks_like_app_file(record))
+            and _is_exact_output_size(local_path)):
+        try:
+            preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
+        except Exception:
+            preview_path = local_path
+        entry = _new_entry(url, local_path, preview_path, 'GOOD', 'uploaded to S3', 1.0, None, record)
+        entry['s3_status'] = 'UPLOADED'
+        entry['s3_key'] = url.split('.amazonaws.com/', 1)[1] if '.amazonaws.com/' in url else None
+        entry['s3_url'] = url
+        _mark_done(app, conf_schema, record)
+        return entry, ('good',)
+
+    # Already passport-like (354x455 + face like passport): keep as is
+    is_good, reason, good_bbox = is_passport_photo(local_path)
+    if is_good:
+        preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
+        return _new_entry(url, local_path, preview_path, 'GOOD', reason, 1.0, good_bbox, record), ('good',)
+
+    # Auto crop to passport size
+    detection = detect_face(local_path)
+    reason = detection['status']
+    confidence = detection.get('confidence')
+    bbox = detection.get('bbox')
+    if reason != 'OK':
+        counters = ('failed', 'needs_review', _REVIEW_COUNTERS[reason]) if reason in _REVIEW_COUNTERS else ('failed', 'errors')
+        return _new_entry(url, local_path, None, 'FAILED', reason, confidence, bbox, record), counters
+    try:
+        preview_path = generate_passport_crop(local_path, bbox, delegate_id, conf_key=conf_key)
+        detail, _scale, _orig = _crop_zoom_detail(local_path, bbox)
+        if preview_path and _previews_identical(local_path, preview_path):
+            detail += " (minimal change - already close)"
+    except Exception as e:
+        app.logger.exception(f"Crop failed for {delegate_id}: {e}")
+        return _new_entry(url, local_path, None, 'FAILED', 'CROP_ERROR', confidence, bbox, record), ('failed', 'errors')
+    return _new_entry(url, local_path, preview_path, 'AUTO_UPDATED', detail, confidence, bbox, record), ('auto_updated', 'auto_approved')
+
+
 def processing_worker(app, conf_id, conf_schema, conf_key=None, force=False):
     """Background worker for ONE conference.
 
@@ -200,153 +285,28 @@ def processing_worker(app, conf_id, conf_schema, conf_key=None, force=False):
             # Clear only THIS conference's entries (other conferences untouched)
             conf_state.clear_conference_data(conf_schema)
 
-            for i in range(0, total, batch_size):
-                batch = delegates[i:i+batch_size]
-                for record in batch:
-                    delegate_id = record['delegate_id']
-                    url = build_photo_url(record['del_img_path'], record['del_img_filename'])
-                    # Skip ONLY photos uploaded by THIS app (strict base-path +
-                    # "<id>-Name-timestamp.jpg" check): never re-crop them on
-                    # re-processing, otherwise GOOD flips back to AUTO_UPDATED.
-                    # Raw S3 originals (registration uploads) return False here
-                    # and go through the normal crop pipeline below. As a safety
-                    # net, an app-pattern file from ANOTHER conference also
-                    # skips (already cropped, re-cropping would be a no-op that
-                    # shows identical ORIGINAL vs CROPPED).
-                    # Manual re-crop sets in-memory MANUAL_UPDATED/PENDING, so
-                    # respect that and re-process only when forced or re-edited.
-                    local_path = None
-                    if not force and (_is_app_uploaded(record, conf_key) or _looks_like_app_file(record)):
-                        try:
-                            _mem = conf_state.get_entry(conf_schema, delegate_id)
-                        except Exception:
-                            _mem = None
-                        if not (_mem and _mem.get('status') == 'MANUAL_UPDATED'):
-                            local_path = download_image(url, delegate_id, conf_key=conf_key)
-                            # The app-upload filename is NOT proof that the image
-                            # is the right passport size (legacy uploads can be
-                            # 354x472). Only skip the crop when the file is
-                            # EXACTLY OUTPUT_WIDTH x OUTPUT_HEIGHT; otherwise fall
-                            # through to the normal crop pipeline below.
-                            if local_path and _is_exact_output_size(local_path):
-                                try:
-                                    preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
-                                except Exception:
-                                    preview_path = local_path
-                                _s3_key = None
-                                try:
-                                    if url and '.amazonaws.com/' in url:
-                                        _s3_key = url.split('.amazonaws.com/', 1)[1]
-                                except Exception:
-                                    _s3_key = None
-                                _entry = _new_entry(
-                                    url, local_path, preview_path, 'GOOD', 'uploaded to S3',
-                                    1.0, None, record)
-                                _entry['s3_status'] = 'UPLOADED'
-                                _entry['s3_key'] = _s3_key
-                                _entry['s3_url'] = url
-                                conf_state.set_entry(conf_schema, delegate_id, _entry)
-                                # Already-cropped app file still flagged pending (0):
-                                # flip DB to done (2) so it leaves the pending queue.
-                                try:
-                                    if int((record or {}).get('profile_photo_status') or 0) == 0:
-                                        _conn = get_connection(database=conf_schema)
-                                        try:
-                                            with _conn.cursor() as _cur:
-                                                _cur.execute("UPDATE delegates SET profile_photo_status=%s WHERE delegate_id=%s AND profile_photo_status=0", (2, delegate_id))
-                                            _conn.commit()
-                                        finally:
-                                            _conn.close()
-                                        try:
-                                            record['profile_photo_status'] = 2
-                                        except Exception:
-                                            pass
-                                except Exception as _e:
-                                    try:
-                                        app.logger.warning(f"Skip-path flag flip failed for {delegate_id}: {_e}")
-                                    except Exception:
-                                        pass
-                                st['good'] += 1
-                                st['processed'] += 1
-                                continue
-                    if not local_path:
-                        local_path = download_image(url, delegate_id, conf_key=conf_key)
-                    if not local_path:
-                        conf_state.set_entry(conf_schema, delegate_id, _new_entry(
-                            url, None, None, 'FAILED', 'IMAGE_DOWNLOAD_ERROR',
-                            None, None, record))
-                        st['failed'] += 1
-                        st['errors'] += 1
+            def work(record):
+                try:
+                    return _process_photo(app, record, conf_schema, conf_key, force)
+                except Exception as e:  # one bad photo must not stop the others
+                    app.logger.exception(f"Processing failed for {record.get('delegate_id')}: {e}")
+                    return _new_entry(None, None, None, 'FAILED', 'PROCESSING_ERROR', None, None, record), ('failed', 'errors')
+
+            # Batch by batch, so stopping the app never waits for the whole queue
+            with ThreadPoolExecutor(max_workers=max(1, Config.PROCESS_WORKERS)) as pool:
+                for i in range(0, total, batch_size):
+                    batch = delegates[i:i+batch_size]
+                    for record, (entry, counters) in zip(batch, pool.map(work, batch)):
+                        conf_state.set_entry(conf_schema, record['delegate_id'], entry)
+                        for name in counters:
+                            st[name] += 1
                         st['processed'] += 1
-                        continue
-                    # Step 2: check if already passport-like (354x455 + face like passport)
-                    is_good, reason, good_bbox = is_passport_photo(local_path)
-                    if is_good:
-                        # Already good — skip crop, mark as good and copy to preview/good
-                        preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
-                        conf_state.set_entry(conf_schema, delegate_id, _new_entry(
-                            url, local_path, preview_path, 'GOOD', reason,
-                            1.0, good_bbox, record))
-                        st['good'] += 1
-                        st['processed'] += 1
-                        continue
-                    # Not already good — auto crop to passport size
-                    detection = detect_face(local_path)
-                    status_detail = detection['status']
-                    confidence = detection.get('confidence')
-                    bbox = detection.get('bbox')
-                    preview_path = None
-                    if status_detail == 'OK':
-                        try:
-                            preview_path = generate_passport_crop(local_path, bbox, delegate_id, conf_key=conf_key)
-                            status = 'AUTO_UPDATED'
-                            detail, _scale, _orig = _crop_zoom_detail(local_path, bbox)
-                            try:
-                                if preview_path and _previews_identical(local_path, preview_path):
-                                    detail += " (minimal change - already close)"
-                            except Exception:
-                                pass
-                            st['auto_updated'] += 1
-                            st['auto_approved'] += 1
-                        except Exception as e:
-                            app.logger.exception(f"Crop failed for {delegate_id}: {e}")
-                            status = 'FAILED'
-                            detail = 'CROP_ERROR'
-                            st['failed'] += 1
-                            st['errors'] += 1
-                    elif status_detail == 'NO_FACE':
-                        status = 'FAILED'
-                        detail = 'NO_FACE'
-                        st['failed'] += 1
-                        st['no_face'] += 1
-                        st['needs_review'] += 1
-                    elif status_detail == 'MULTIPLE_FACES':
-                        status = 'FAILED'
-                        detail = 'MULTIPLE_FACES'
-                        st['failed'] += 1
-                        st['multiple_faces'] += 1
-                        st['needs_review'] += 1
-                    elif status_detail == 'LOW_CONFIDENCE':
-                        status = 'FAILED'
-                        detail = 'LOW_CONFIDENCE'
-                        st['failed'] += 1
-                        st['low_confidence'] += 1
-                        st['needs_review'] += 1
-                    else:
-                        status = 'FAILED'
-                        detail = status_detail
-                        st['failed'] += 1
-                        st['errors'] += 1
-                    st['processed'] += 1
-                    conf_state.set_entry(conf_schema, delegate_id, _new_entry(
-                        url, local_path, preview_path, status, detail,
-                        confidence, bbox, record))
         except Exception as e:
             app.logger.exception(f"Processing worker failed: {e}")
         finally:
             job['is_processing'] = False
 
-@dashboard_bp.route('/')
+@dashboard_bp.route('')
 def dashboard():
     # Stats for THIS browser's selected conference only
     selected_conf = session.get('selected_conference')
@@ -465,6 +425,7 @@ def set_conference():
     if not conf:
         flash(f"Conference not found for id={conf_id}", "danger")
         return redirect(url_for('dashboard.dashboard'))
+    forget_page_values()
     # Store in session for later processing steps
     session['selected_conference'] = {
         'conf_id': str(conf['conf_id']),

@@ -1,5 +1,8 @@
+import logging
 import os
 import shutil
+
+import numpy as np
 from PIL import Image
 from config import Config
 
@@ -261,6 +264,12 @@ def generate_passport_crop(original_path, bbox, delegate_id, conf_key=None):
     crop_h_int = min(crop_h_int, img_height - crop_y_int)
 
     crop_box = (crop_x_int, crop_y_int, crop_x_int + crop_w_int, crop_y_int + crop_h_int)
+    if Config.KEEP_HEAD:
+        try:
+            from services.head_finder import keep_head
+            crop_box = keep_head(np.asarray(img), bbox, crop_box, out_w / out_h)
+        except Exception:
+            logging.getLogger(__name__).exception('Head check failed for %s; normal crop used', delegate_id)
     cropped = img.crop(crop_box)
     resized = cropped.resize((out_w, out_h), Image.LANCZOS)
 

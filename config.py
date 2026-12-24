@@ -24,8 +24,15 @@ class Config:
     FACE_TARGET_RATIO = float(os.getenv('FACE_TARGET_RATIO', 0.45))
     SHOULDER_PADDING = float(os.getenv('SHOULDER_PADDING', 1.5))
 
+    # Face detection: 'haar' (original) or 'yunet' (small neural network)
+    FACE_DETECTOR = os.getenv('FACE_DETECTOR', 'haar').strip().lower()
+    # Zoom out when the crop would cut the hair or turban (services/head_finder.py)
+    KEEP_HEAD = os.getenv('KEEP_HEAD', '0').strip() == '1'
+
     # Processing settings
     BATCH_SIZE = int(os.getenv('BATCH_SIZE', 50))
+    # Photos downloaded and cropped at the same time
+    PROCESS_WORKERS = int(os.getenv('PROCESS_WORKERS', 4))
 
     # Flask secret key for session
     SECRET_KEY = os.getenv('SECRET_KEY', 'dev-secret-key-change-me')

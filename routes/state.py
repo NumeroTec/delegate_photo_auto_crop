@@ -171,3 +171,34 @@ def legacy_dirs():
     return (os.path.join(STORAGE_ROOT, 'preview'),
             os.path.join(STORAGE_ROOT, 'good'),
             os.path.join(STORAGE_ROOT, 'original'))
+
+
+# ---------------------------------------------------------------------------
+# Hand crops: storage/<conf_key>/preview/<id>.manual sits next to the crop and
+# holds the name of the photo it was made from. It outlives a restart, and stops
+# counting once the delegate has another photo.
+# ---------------------------------------------------------------------------
+def _manual_note(conf_key, delegate_id):
+    return os.path.join(conf_dirs(conf_key)[0], f"{int(delegate_id)}.manual")
+
+
+def mark_manual_crop(conf_key, delegate_id, source):
+    with open(_manual_note(conf_key, delegate_id), 'w', encoding='utf-8') as f:
+        f.write(source or '')
+
+
+def is_manual_crop(conf_key, delegate_id, source):
+    """True when a hand crop of this very photo is waiting for upload."""
+    note = _manual_note(conf_key, delegate_id)
+    try:
+        with open(note, encoding='utf-8') as f:
+            return f.read() == (source or '') and os.path.exists(note[:-len('.manual')] + '.jpg')
+    except OSError:
+        return False
+
+
+def forget_manual_crop(conf_key, delegate_id):
+    try:
+        os.remove(_manual_note(conf_key, delegate_id))
+    except OSError:
+        pass

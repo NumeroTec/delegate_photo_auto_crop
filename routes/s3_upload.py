@@ -298,6 +298,8 @@ def _upload_one(conf_schema, did, conf_key, force=False, csv_w=None, logger=None
         # DB: backup old row + point to new S3 (one txn, commit together)
         _backup_and_update(conf_schema, did, new_path, new_filename, conf_id=conf_id)
 
+        conf_state.forget_manual_crop(conf_key, did)
+
         entry['s3_key'] = s3_key
         entry['s3_url'] = s3_url
         entry['s3_status'] = 'UPLOADED'

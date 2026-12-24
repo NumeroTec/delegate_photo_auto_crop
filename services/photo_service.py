@@ -1,4 +1,5 @@
 import os
+import threading
 import requests
 from config import Config
 from db.database import get_connection
@@ -9,6 +10,16 @@ PREVIEW_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'sto
 ORIGINAL_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage', 'original'))
 os.makedirs(PREVIEW_DIR, exist_ok=True)
 os.makedirs(ORIGINAL_DIR, exist_ok=True)
+
+_local = threading.local()
+
+
+def _http():
+    """One session per thread: reusing the connection makes many downloads faster."""
+    if not hasattr(_local, 'session'):
+        _local.session = requests.Session()
+    return _local.session
+
 
 def build_photo_url(del_img_path, del_img_filename):
     """Construct full URL for the original photo.
@@ -48,7 +59,7 @@ def download_image(url, delegate_id, conf_key=None):
     Returns local file path or None on failure.
     """
     try:
-        resp = requests.get(url, timeout=10)
+        resp = _http().get(url, timeout=10)
         resp.raise_for_status()
         # Determine file extension from URL or response header
         ext = os.path.splitext(url)[1] or '.jpg'

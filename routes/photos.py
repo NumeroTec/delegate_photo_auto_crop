@@ -5,6 +5,7 @@ from io import BytesIO
 from PIL import Image
 from routes import state as conf_state
 from services.conference_service import get_registration_stats
+from routes.page_values import page_values
 
 photos_bp = Blueprint('photos', __name__, url_prefix='/photos')
 
@@ -57,11 +58,63 @@ def _is_app_uploaded_row(rec, conf_key=None):
         return False
 
 
+def _original_files(dirs):
+    """{delegate id as text: path of <id>_original.*}, reading each folder once."""
+    found = {}
+    for d in dirs:
+        if d and os.path.exists(d):
+            for fname in os.listdir(d):
+                did, mark, _rest = fname.partition('_original')
+                if mark:
+                    found.setdefault(did, os.path.join(d, fname))
+    return found
+
+
+def _preview_files(conf_key):
+    """{delegate id as text: path of its crop}; same choice as _find_preview_for."""
+    preview_dir, good_dir, _od = conf_state.conf_dirs(conf_key)
+    jpg, other = {}, {}
+    for d in (preview_dir, good_dir, LEGACY_PREVIEW, LEGACY_GOOD):
+        if os.path.exists(d):
+            for fname in os.listdir(d):
+                did, _dot, ext = fname.partition('.')
+                if ext == 'jpg':
+                    jpg.setdefault(did, os.path.join(d, fname))
+                elif ext.lower().endswith(('jpg', 'jpeg', 'png', 'webp')):
+                    other.setdefault(did, os.path.join(d, fname))
+    return {**other, **jpg}
+
+
+def _all_records(conf_schema, delegate_id=None):
+    """{delegate_id: row} for one conference (or one delegate), in a single query."""
+    from db.database import get_connection
+    columns = "delegate_id, delegate_no, full_name, email, mobile, del_img_path, del_img_filename"
+    try:
+        conn = get_connection(database=conf_schema)
+        try:
+            with conn.cursor() as cur:
+                where, params = (" WHERE delegate_id=%s", (delegate_id,)) if delegate_id else ("", None)
+                try:
+                    cur.execute(f"SELECT {columns}, profile_photo_status FROM delegates{where}", params)
+                except Exception:
+                    cur.execute(f"SELECT {columns} FROM delegates{where}", params)
+                return {row['delegate_id']: row for row in cur.fetchall()}
+        finally:
+            conn.close()
+    except Exception:
+        return {}
+
+
 def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key=None):
     """Scan one preview/good dir and register missing ids for this conference."""
     if not d or not os.path.exists(d):
         return
-    for fname in os.listdir(d):
+    names = os.listdir(d)
+    if not names:
+        return
+    records = _all_records(conf_schema)
+    originals = _original_files((original_dir,))
+    for fname in names:
         if not fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
             continue
         # filename is {delegate_id}.jpg or {delegate_id}_original.* (skip originals)
@@ -73,34 +126,12 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
             continue
         if conf_state.get_entry(conf_schema, delegate_id) is not None:
             continue
-        # Try to find delegate record in this conference's schema DB
-        rec = None
-        try:
-            from db.database import get_connection
-            conn = get_connection(database=conf_schema)
-            try:
-                with conn.cursor() as cur:
-                    try:
-                        cur.execute("SELECT delegate_id, delegate_no, full_name, email, mobile, del_img_path, del_img_filename, profile_photo_status FROM delegates WHERE delegate_id=%s", (delegate_id,))
-                    except Exception:
-                        cur.execute("SELECT delegate_id, delegate_no, full_name, email, mobile, del_img_path, del_img_filename FROM delegates WHERE delegate_id=%s", (delegate_id,))
-                    row = cur.fetchone()
-                    if row:
-                        rec = row
-            finally:
-                conn.close()
-        except Exception:
-            rec = None
+        rec = records.get(delegate_id)
         if not rec:
             rec = {'delegate_id': delegate_id, 'full_name': f'Delegate {delegate_id}', 'delegate_no': delegate_id, 'email': '', 'mobile': '', 'del_img_filename': fname}
         preview_path = os.path.join(d, fname)
         # Find original path if exists
-        orig_path = None
-        if os.path.exists(original_dir):
-            for of in os.listdir(original_dir):
-                if of.startswith(f"{delegate_id}_original"):
-                    orig_path = os.path.join(original_dir, of)
-                    break
+        orig_path = originals.get(str(delegate_id))
         # Build original_url from DB record if possible
         orig_url = None
         try:
@@ -108,25 +139,22 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
             orig_url = build_photo_url(rec.get('del_img_path'), rec.get('del_img_filename'))
         except Exception:
             orig_url = None
-        # If DB row is a photo uploaded by THIS app (strict base-path +
-        # "<id>-Name-timestamp.jpg" check), restore as GOOD + UPLOADED.
-        # Raw S3 originals (registration uploads) stay with disk status so
-        # the next Start Processing crops them instead of faking GOOD.
-        restored_status = status
-        restored_detail = 'restored from disk' if status == 'GOOD' else detail
-        restored_s3_status = 'PENDING'
-        restored_s3_key = None
-        restored_s3_url = None
-        try:
+        # The database decides what is finished: only a Done (2) row is GOOD,
+        # and only then can its file be this app's upload. The file name alone
+        # is no proof, registration uploads are named the same way.
+        db_status = str(rec.get('profile_photo_status'))
+        restored_status, restored_detail = status, detail
+        restored_s3_status, restored_s3_key, restored_s3_url = 'PENDING', None, None
+        if db_status == '2':
+            restored_status, restored_detail = 'GOOD', 'verified (status 2)'
             if _is_app_uploaded_row(rec, conf_key):
-                restored_status = 'GOOD'
                 restored_detail = 'uploaded to S3'
-                restored_s3_status = 'UPLOADED'
-                restored_s3_url = orig_url
-                if orig_url and '.amazonaws.com/' in orig_url:
-                    restored_s3_key = orig_url.split('.amazonaws.com/', 1)[1]
-        except Exception:
-            pass
+                restored_s3_status, restored_s3_url = 'UPLOADED', orig_url
+                restored_s3_key = orig_url.split('.amazonaws.com/', 1)[1] if '.amazonaws.com/' in (orig_url or '') else None
+        elif db_status == '1':
+            restored_status, restored_detail = 'REJECTED', 'rejected (status 1)'
+        elif conf_state.is_manual_crop(conf_key, delegate_id, rec.get('del_img_filename')):
+            restored_status, restored_detail = 'MANUAL_UPDATED', 'manual crop 354x455'
         conf_state.set_entry(conf_schema, delegate_id, {
             'record': rec,
             'preview_path': preview_path,
@@ -253,6 +281,8 @@ def _db_view_entries(conf_schema, conf_key, view):
         return []
     from services.photo_service import build_photo_url
     items = []
+    originals = _original_files((conf_state.conf_dirs(conf_key)[2], LEGACY_ORIGINAL))
+    previews = _preview_files(conf_key)
     for rec in rows:
         did = rec.get('delegate_id')
         try:
@@ -271,7 +301,7 @@ def _db_view_entries(conf_schema, conf_key, view):
             orig_url = build_photo_url(rec.get('del_img_path'), rec.get('del_img_filename'))
         except Exception:
             orig_url = None
-        original_file = _find_original(did, conf_key)
+        original_file = originals.get(str(did))
         # DB views must not show crops left on disk by an earlier run: before
         # Start Processing (or a manual Crop) there is no session result for
         # this delegate. Entries rebuilt from disk are flagged 'from_disk'.
@@ -286,13 +316,13 @@ def _db_view_entries(conf_schema, conf_key, view):
         if flag == 2:
             # Verified/uploaded in the DB: show the local passport copy when
             # available (template falls back to the DB original URL).
-            preview_file = _find_preview_for(did, conf_key)
+            preview_file = previews.get(str(did))
         elif fresh:
             mem_pv = (mem or {}).get('preview_path')
             if mem_pv and os.path.exists(mem_pv):
                 preview_file = mem_pv
             elif mem_status in ('AUTO_UPDATED', 'MANUAL_UPDATED'):
-                preview_file = _find_preview_for(did, conf_key)
+                preview_file = previews.get(str(did))
 
         if fresh and mem_status in ('AUTO_UPDATED', 'MANUAL_UPDATED') and preview_file:
             # A fresh / re-crop is upload-eligible even when the DB row is
@@ -395,10 +425,10 @@ def _download_and_cache_original(url, delegate_id, conf_key, entry=None):
         return None
 
 
-@photos_bp.route('/')
+@photos_bp.route('', methods=['GET', 'POST'])
 def photos_list():
     """View all photos with name and photo status: good, auto_updated, manual_updated, failed with count.
-    Supports ?status=good|auto_updated|manual_updated|failed|all and ?page=&per_page=
+    Values (status, view, page, per_page, q) come from routes/page_values.py.
     Scoped to THIS browser's selected conference only.
     Step 3 & 4.
     """
@@ -410,17 +440,18 @@ def photos_list():
         db_stats = get_registration_stats(conf_schema)
     except Exception:
         db_stats = {'registered': 0, 'photos': 0, 'done': 0, 'pending': 0, 'rejected': 0, 'no_photo': 0}
-    status_filter = request.args.get('status', 'all')  # good, auto_updated, manual_updated, failed, all
-    db_view = request.args.get('view', '').strip().lower()  # overview: registered|photos|pending|done|rejected|no_photo
+    values = page_values()
+    status_filter = values.get('status', 'all')  # good, auto_updated, manual_updated, failed, all
+    db_view = values.get('view', '').strip().lower()  # overview: registered|photos|pending|done|rejected|no_photo
     if db_view not in DB_VIEWS:
         db_view = ''
-    page = int(request.args.get('page', 1))
-    per_page = int(request.args.get('per_page', 100))
+    page = int(values.get('page', 1))
+    per_page = int(values.get('per_page', 100))
     # Clamp per_page to valid range
     valid_per_page = [100, 200, 500, 1000]
     if per_page not in valid_per_page:
         per_page = 100
-    search = request.args.get('q', '').strip().lower()
+    search = values.get('q', '').lower()
 
     if db_view:
         # DB-backed view for dashboard overview cards: always matches DB counts.
@@ -511,10 +542,11 @@ def photos_list():
     counts['multiple'] = sum(1 for d in all_items if d.get('detail') == 'MULTIPLE_FACES')
 
     # Pagination
+    total_pages = (total + per_page - 1) // per_page if total > 0 else 1
+    page = min(page, total_pages)  # the last page may be gone after removals
     start = (page - 1) * per_page
     end = start + per_page
     page_items = filtered[start:end]
-    total_pages = (total + per_page - 1) // per_page if total > 0 else 1
 
     return render_template('photos.html', items=page_items, counts=counts, proc_counts=proc_counts,
                            status_filter=status_filter, page=page, per_page=per_page, total=total,
@@ -728,6 +760,12 @@ def manual_crop(delegate_id):
             orig_path = os.path.join(original_dir, f"{delegate_id}_original{ext}")
             original_upload.save(orig_path)
 
+        # Remember that this crop was made by hand, so Start Processing and a
+        # restart leave it alone until it is uploaded
+        db_record = _all_records(conf_schema, delegate_id).get(delegate_id) or {
+            'delegate_id': delegate_id, 'full_name': f'Delegate {delegate_id}'}
+        conf_state.mark_manual_crop(conf_key, delegate_id, db_record.get('del_img_filename'))
+
         # Update keyed entry
         data = conf_state.get_entry(conf_schema, delegate_id)
         if data:
@@ -749,7 +787,7 @@ def manual_crop(delegate_id):
                 'original_url': None,
                 'status': 'MANUAL_UPDATED',
                 'detail': 'manual crop 354x455',
-                'record': {'delegate_id': delegate_id, 'full_name': f'Delegate {delegate_id}'},
+                'record': db_record,
                 's3_status': 'PENDING',
                 's3_key': None,
                 's3_url': None,
@@ -796,7 +834,7 @@ def update_photo_status(delegate_id):
     """Update delegate's photo verification status (profile_photo_status: 0=pending, 1=rejected, 2=done).
     Scoped to THIS browser's selected conference schema. Also syncs in-memory entry.
     """
-    conf_schema, _ck = _sel()
+    conf_schema, conf_key = _sel()
     if not conf_schema:
         return jsonify({'error': 'No conference selected'}), 400
     payload = request.get_json(silent=True) or {}
@@ -830,13 +868,25 @@ def update_photo_status(delegate_id):
         if entry is not None:
             rec = entry.get('record') or {}
             rec['profile_photo_status'] = new_status
-            # Keep display status/detail in sync for DB-backed views
-            if new_status == 2:
+            # Keep display status/detail in sync for DB-backed views. The crop
+            # result is kept aside, so going back to Pending brings it back.
+            if new_status and entry.get('status') in ('AUTO_UPDATED', 'MANUAL_UPDATED', 'FAILED', 'OK'):
+                entry['crop_result'] = (entry['status'], entry.get('detail'))
+            if new_status == 0:
+                before = entry.pop('crop_result', None)
+                preview = entry.get('preview_path')
+                if before is None and entry.get('s3_status') != 'UPLOADED' and preview and os.path.exists(preview):
+                    by_hand = conf_state.is_manual_crop(conf_key, delegate_id, rec.get('del_img_filename'))
+                    before = ('MANUAL_UPDATED', 'manual crop 354x455') if by_hand else ('AUTO_UPDATED', 'cropped to 354x455')
+                if before and entry.get('status') in ('GOOD', 'REJECTED'):
+                    entry['status'], entry['detail'] = before
+            elif new_status == 2:
                 entry['status'] = 'GOOD'
                 entry['detail'] = 'verified (status 2)'
             elif new_status == 1:
                 entry['status'] = 'REJECTED'
                 entry['detail'] = 'rejected (status 1)'
+            conf_state.recount_processing_status(conf_schema)
     except Exception:
         pass
     labels = {0: 'verification pending', 1: 'rejected', 2: 'verification done'}
@@ -900,8 +950,12 @@ def remove_photo(delegate_id):
                         ph = ', '.join(['%s'] * len(insert_cols))
                         cl = ', '.join([f"`{c}`" for c in insert_cols])
                         cur.execute(f"INSERT INTO del_profile_logs ({cl}) VALUES ({ph})", vals)
-                except Exception:
-                    pass  # don't block remove if logs table missing
+                    if not insert_cols:
+                        raise RuntimeError('del_profile_logs has no matching columns')
+                except Exception as e:
+                    # Without a backup the photo could never be restored
+                    conn.rollback()
+                    return jsonify({'success': False, 'error': f'Not removed, backup failed: {e}'[:300]}), 500
                 # Clear photo columns (only existing cols)
                 cur.execute("SHOW COLUMNS FROM `delegates`")
                 del_cols = [r['Field'] for r in cur.fetchall()]
