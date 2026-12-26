@@ -897,7 +897,7 @@ def update_photo_status(delegate_id):
 @photos_bp.route('/remove/<int:delegate_id>', methods=['POST'])
 def remove_photo(delegate_id):
     """Remove photo for one delegate: backup row to del_profile_logs, then
-    clear del_img_path/del_img_filename in DB (sets NO_PHOTO), delete local
+    set del_img_path/del_img_filename to NULL in DB (NO_PHOTO), delete local
     preview/good/original files, drop in-memory entry. Scoped to selected conf_schema."""
     conf_schema, conf_key = _sel()
     if not conf_schema:
@@ -961,11 +961,9 @@ def remove_photo(delegate_id):
                 del_cols = [r['Field'] for r in cur.fetchall()]
                 sets, params = [], []
                 if 'del_img_path' in del_cols:
-                    sets.append("del_img_path=%s")
-                    params.append('')
+                    sets.append("del_img_path=NULL")
                 if 'del_img_filename' in del_cols:
-                    sets.append("del_img_filename=%s")
-                    params.append('')
+                    sets.append("del_img_filename=NULL")
                 if 'profile_photo_status' in del_cols:
                     sets.append("profile_photo_status=%s")
                     params.append(0)
