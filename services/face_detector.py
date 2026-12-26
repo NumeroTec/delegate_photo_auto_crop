@@ -1,5 +1,6 @@
 import cv2 as cv
 import os
+import threading
 from config import Config
 
 # Attempt to load a local Haar cascade file; fallback to OpenCV's built‑in data path
@@ -14,6 +15,16 @@ except AttributeError:
     # Fallback: OpenCV built without Haar cascades – we will treat all images as NO_FACE
     face_cascade = None
     print('Warning: cv2.CascadeClassifier not available – face detection disabled')
+
+_local = threading.local()
+
+
+def _thread_cascade():
+    """A cascade must not be shared between threads, so each thread loads its own."""
+    if not hasattr(_local, 'cascade'):
+        _local.cascade = cv.CascadeClassifier(cascade_path)
+    return _local.cascade
+
 
 def _iou(a, b):
     """Intersection over Union for two boxes (x,y,w,h)."""
@@ -33,6 +44,7 @@ def _iou(a, b):
 
 def _detect_all(gray):
     """Run multi-scale Haar with several parameter sets and collect candidates."""
+    cascade = _thread_cascade()
     candidates = []
     # Parameter sets that cover tight (1.05) and coarse (1.2) scales.
     # Balveer case: true face only found at sf=1.2 mn=3, false chest at sf=1.1 mn=5.
@@ -45,7 +57,7 @@ def _detect_all(gray):
     ]
     for sf, mn, ms in param_sets:
         try:
-            faces = face_cascade.detectMultiScale(gray, scaleFactor=sf, minNeighbors=mn, minSize=ms)
+            faces = cascade.detectMultiScale(gray, scaleFactor=sf, minNeighbors=mn, minSize=ms)
         except Exception:
             faces = []
         for (x,y,w,h) in faces:
@@ -53,7 +65,7 @@ def _detect_all(gray):
     # Last fallback without minSize for very small/distant faces
     if not candidates:
         try:
-            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5)
+            faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5)
             for (x,y,w,h) in faces:
                 candidates.append((int(x),int(y),int(w),int(h)))
         except Exception:
@@ -74,6 +86,18 @@ def _detect_all(gray):
     return filtered
 
 def detect_face(image_path):
+    """Find the one face to crop around, with the detector set in FACE_DETECTOR.
+
+    Returns {'status': 'OK', 'bbox': (x, y, w, h), 'confidence': float} or
+    {'status': reason}. Any status other than OK means "crop by hand".
+    """
+    if Config.FACE_DETECTOR == 'yunet':
+        from services.yunet_detector import detect_face_yunet
+        return detect_face_yunet(image_path)
+    return detect_face_haar(image_path)
+
+
+def detect_face_haar(image_path):
     """Detect a single face — robust for passport photos.
 
     Fixes head-top cropping issue for Balveer Singh Saharan (#115 delegate_no, id 71):

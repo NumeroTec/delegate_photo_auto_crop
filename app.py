@@ -8,6 +8,7 @@ from routes.update import update_bp
 from routes.photos import photos_bp
 from routes.logs import logs_bp
 from routes.s3_upload import upload_bp
+from routes.page_values import clean_address
 
 
 def create_app():
@@ -15,6 +16,9 @@ def create_app():
 
     # Load configuration from environment variables via Config
     app.config.from_object('config.Config')
+
+    # /photos and /photos/ are the same page; clean_address drops the last '/'
+    app.url_map.strict_slashes = False
 
     # Behind nginx/Apache on live (photo-crop.numerotech.com -> 127.0.0.1:5010):
     # trust X-Forwarded-* headers so url_for/redirect build the PUBLIC
@@ -30,6 +34,9 @@ def create_app():
     app.register_blueprint(photos_bp)
     app.register_blueprint(logs_bp)
     app.register_blueprint(upload_bp)
+
+    # List filters travel by POST + session, never in the address bar
+    app.before_request(clean_address)
 
     # Site root (/) — no blueprint owns it, so redirect to dashboard
     # (visiting https://photo-crop.numerotech.com/ gave 404 before this).

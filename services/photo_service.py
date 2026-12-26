@@ -1,4 +1,5 @@
 import os
+import threading
 import requests
 from config import Config
 from db.database import get_connection
@@ -9,6 +10,16 @@ PREVIEW_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'sto
 ORIGINAL_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage', 'original'))
 os.makedirs(PREVIEW_DIR, exist_ok=True)
 os.makedirs(ORIGINAL_DIR, exist_ok=True)
+
+_local = threading.local()
+
+
+def _http():
+    """One session per thread: reusing the connection makes many downloads faster."""
+    if not hasattr(_local, 'session'):
+        _local.session = requests.Session()
+    return _local.session
+
 
 def build_photo_url(del_img_path, del_img_filename):
     """Construct full URL for the original photo.
@@ -40,7 +51,7 @@ def build_photo_url(del_img_path, del_img_filename):
     full_path = path + '/' + filename if path else filename
     return urljoin(base, full_path)
 
-def download_image(url, delegate_id, conf_key=None):
+def download_image(url, delegate_id, conf_key=None, name=None):
     """Download image from url and save to original directory.
     Keeps preview separate so manual crop can choose original vs cropped.
     When conf_key is given the file goes to storage/<conf_key>/original/
@@ -48,7 +59,7 @@ def download_image(url, delegate_id, conf_key=None):
     Returns local file path or None on failure.
     """
     try:
-        resp = requests.get(url, timeout=10)
+        resp = _http().get(url, timeout=10)
         resp.raise_for_status()
         # Determine file extension from URL or response header
         ext = os.path.splitext(url)[1] or '.jpg'
@@ -67,6 +78,9 @@ def download_image(url, delegate_id, conf_key=None):
         local_path = os.path.join(target_dir, f"{delegate_id}_original{ext}")
         with open(local_path, 'wb') as f:
             f.write(resp.content)
+        if conf_key:
+            from routes.state import mark_original
+            mark_original(conf_key, delegate_id, name or os.path.basename(url.split('?')[0]), path=local_path)
         # Also keep a copy in preview dir for legacy fallback (if needed pre-crop)
         # but do not overwrite preview crop; just ensure original exists
         return local_path

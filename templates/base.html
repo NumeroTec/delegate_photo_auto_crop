@@ -46,5 +46,26 @@
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    // Links that carry values (?status=...) send them by POST, so the address bar stays clean.
+    // Opening in a new tab still works: the server cleans that address itself.
+    document.addEventListener('click', function (e) {
+      const link = e.target.closest('a[href*="?"]');
+      if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target) return;
+      const url = new URL(link.href);
+      if (url.origin !== location.origin) return;
+      e.preventDefault();
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = url.pathname;
+      url.searchParams.forEach(function (value, name) {
+        const input = document.createElement('input');
+        input.type = 'hidden'; input.name = name; input.value = value;
+        form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+    });
+  </script>
 </body>
 </html>

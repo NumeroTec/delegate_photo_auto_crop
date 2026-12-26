@@ -5,143 +5,106 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.2/cropper.min.css" />
 <style>
   .s3-pick { transition: background .15s, border-color .15s, color .15s; user-select:none; }
+  .work-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-bottom:10px; }
+  .work-bar .btn { padding:4px 10px; font-size:0.85rem; }
+  .status-pills { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+  .status-pills a { padding:4px 8px; border-radius:8px; background:#fff; border:1px solid #e2e8f0; color:#475569; text-decoration:none; font-size:0.82rem; white-space:nowrap; }
+  .status-pills a:hover { border-color:#94a3b8; }
+  .status-pills a.on { border-color:var(--primary); background:#e7ecff; color:#1e293b; }
+  .status-pills b { font-variant-numeric:tabular-nums; }
+  .pill-title { font-size:0.8rem; color:#64748b; margin-right:4px; }
+  .photo-table { font-size:0.88rem; }
+  .photo-table th { position:sticky; top:0; z-index:2; font-size:0.78rem; color:#64748b; background:#f8fafc; white-space:nowrap; box-shadow:inset 0 -1px #e2e8f0; }
+  .photo-table th, .photo-table td { padding:0.45rem 0.75rem; }
+  .photo-thumb { width:66px; height:85px; object-fit:contain; background:#f8fafc; border:1px solid #dee2e6; border-radius:6px; }
+  .photo-table th.s3-head { z-index:3; }
+  .s3-head .dropdown-menu { font-size:0.88rem; font-weight:400; }
+  .photo-table .s3-head, .photo-table .s3-cell { width:1%; white-space:nowrap; padding-right:0; }
+  .s3-menu { border:0; background:none; padding:4px 6px; font-weight:700; color:inherit; }
+  .s3-menu:disabled { opacity:.5; }
+  .photo-open { padding:0; border:0; background:none; border-radius:6px; cursor:pointer; }
+  .photo-open:hover .photo-thumb, .photo-open:focus-visible .photo-thumb { border-color:var(--primary) !important; box-shadow:0 0 0 3px #d5ddff; }
+  .photo-person { min-width:200px; }
+  .photo-detail { max-width:220px; }
+  .photo-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0.35rem; }
+  .photo-actions .btn { margin-top:0 !important; width:auto !important; white-space:nowrap; padding:4px 10px; }
+  .status-group .btn { padding:4px 10px; font-size:0.82rem; background:#fff; border:1px solid #d5dce6; color:#475569; }
+  .status-group .btn:hover { background:#f1f5f9; }
+  .status-group .btn:disabled { opacity:.75; }
+  .status-group .btn[aria-pressed="true"] { font-weight:600; z-index:1; }
+  .status-group .btn[data-value="0"][aria-pressed="true"] { background:#fff3cd; border-color:#e0b93a; color:#664d03; }
+  .status-group .btn[data-value="2"][aria-pressed="true"] { background:#198754; border-color:#198754; color:#fff; }
+  .status-group .btn[data-value="1"][aria-pressed="true"] { background:#dc3545; border-color:#dc3545; color:#fff; }
+  .photo-scroll { overflow:auto; }
+  .work-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; }
+  #s3-progress { max-height:22vh; overflow:auto; }
+  /* This page uses the full window; only the photo list scrolls. */
+  body > .container { max-width:none; padding:0 20px; }
+  @media (min-width:768px) {
+    body { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+    body > .navbar { padding:4px 0; margin-bottom:10px !important; flex:none; }
+    body > .navbar .container { max-width:none; padding:0 20px; }
+    body > .navbar .navbar-brand { font-size:1rem; padding:2px 0; }
+    body > .container { flex:1; min-height:0; display:flex; flex-direction:column; padding-bottom:10px !important; }
+    body > footer { display:none; }
+    .photo-panel { flex:1; min-height:0; overflow:hidden; }
+    .photo-scroll { height:100%; }
+  }
+  .crop-window { height:calc(100vh - 3.5rem); max-height:780px; border:0; border-radius:14px; overflow:hidden; }
+  .crop-head { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 20px; border-bottom:1px solid #e2e8f0; }
+  .crop-who { display:flex; align-items:baseline; gap:10px; min-width:0; }
+  .crop-body { flex:1; min-height:0; display:flex; gap:20px; padding:16px 20px; }
+  .crop-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:12px; }
+  .crop-source { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+  .crop-tabs { background:#eef1f6; border-radius:9px; padding:3px; }
+  .crop-tabs .nav-link { padding:4px 14px; border-radius:7px; font-size:0.88rem; color:#475569; }
+  .crop-tabs .nav-link.active { background:#fff; color:#1e293b; box-shadow:0 1px 2px rgba(15,23,42,.18); }
+  .crop-stage { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative; border-radius:10px; background:#e9edf3; }
+  .crop-side { width:232px; flex:none; overflow-y:auto; }
+  .crop-label { display:flex; justify-content:space-between; font-size:0.88rem; margin-bottom:8px; }
+  .crop-label span { color:#64748b; }
+  #livePreview { width:100%; overflow:hidden; border-radius:8px; background:#e9edf3; }
+  .crop-tools { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px; }
+  .crop-tools button { display:flex; align-items:center; justify-content:center; gap:6px; padding:7px 4px; font-size:0.85rem; color:#334155; background:#fff; border:1px solid #d5dce6; border-radius:8px; }
+  .crop-tools button:hover { background:#f1f5f9; }
+  .crop-tools .wide { grid-column:1 / -1; }
+  .crop-foot { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 20px; border-top:1px solid #e2e8f0; }
+  #cropModal .cropper-view-box { outline:2px solid #fff; }
+  #cropModal .cropper-line, #cropModal .cropper-point { background-color:#fff; }
+  #cropModal .cropper-point { opacity:1; }
+  #cropModal .cropper-modal { background:#0f172a; opacity:.55; }
+  @media (max-width:767px) {
+    .crop-window { height:auto; max-height:none; }
+    .crop-body { flex-direction:column; }
+    .crop-stage { flex:none; height:52vh; }
+    .crop-side { width:100%; }
+    #livePreview { width:150px; margin:0 auto; }
+  }
   .s3-pick.s3-off { background:#f1f3f5 !important; border-color:#dee2e6 !important; color:#868e96 !important; }
 </style>
 
-<div class="d-flex flex-wrap align-items-end justify-content-between mb-4">
-  <div>
-    <h3 class="fw-bold mb-1"><i class="bi bi-images text-primary me-2"></i>Photo Verification</h3>
-    <p class="text-muted mb-0">All delegate photos after crop & verification. Filter by status and search by name/email/mobile.</p>
-  </div>
-  <div class="d-flex gap-2 mt-2">
-    <a href="{{ url_for('logs.logs_list') }}" class="btn btn-warning"><i class="bi bi-clock-history me-1"></i>View Photo Logs & Restore</a>
-    <a href="{{ url_for('dashboard.dashboard') }}" class="btn btn-outline-primary"><i class="bi bi-arrow-left me-1"></i>Dashboard</a>
-  </div>
-</div>
-
-<!-- Database status — registration/verification counts (same as dashboard) -->
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-  <h6 class="fw-bold mb-0"><i class="bi bi-database text-secondary me-1"></i>Database status</h6>
-  <small class="text-muted">registration &amp; verification counts — same as the dashboard · click a card to view those records</small>
-</div>
-<div class="row g-3 mb-4">
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', view='registered') }}" class="text-decoration-none">
-    <div class="card card-modern text-center py-3 h-100 {% if db_view=='registered' %}border-secondary border-2{% endif %}">
-      <div class="stat-icon bg-secondary bg-opacity-10 text-secondary mx-auto mb-2"><i class="bi bi-people"></i></div>
-      <div class="h4 fw-bold mb-0 text-dark">{{ db_stats.registered }}</div>
-      <div class="small text-muted">Registered Delegates</div>
-      <small class="text-muted">del_status_id = 2 · click to view</small>
-    </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', view='photos') }}" class="text-decoration-none">
-    <div class="card card-modern text-center py-3 h-100 {% if db_view=='photos' %}border-primary border-2{% endif %}">
-      <div class="stat-icon bg-primary bg-opacity-10 text-primary mx-auto mb-2"><i class="bi bi-images"></i></div>
-      <div class="h4 fw-bold mb-0 text-primary">{{ db_stats.photos }}</div>
-      <div class="small text-muted">Total Photos</div>
-      <small class="text-muted">filename present · click to view</small>
-    </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', view='done') }}" class="text-decoration-none">
-    <div class="card card-modern text-center py-3 h-100 {% if db_view=='done' %}border-success border-2{% endif %}">
-      <div class="stat-icon bg-success bg-opacity-10 text-success mx-auto mb-2"><i class="bi bi-patch-check"></i></div>
-      <div class="h4 fw-bold mb-0 text-success">{{ db_stats.done }}</div>
-      <div class="small text-muted">Verification Done</div>
-      <small class="text-muted">status = 2 · click to view</small>
-    </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <div class="card card-modern text-center pt-3 pb-3 h-100 border-warning {% if db_view=='pending' %}border-2{% endif %}">
-      <a href="{{ url_for('photos.photos_list', view='pending') }}" class="text-decoration-none">
-        <div class="stat-icon bg-warning bg-opacity-10 text-warning mx-auto mb-2"><i class="bi bi-hourglass-split"></i></div>
-        <div class="h4 fw-bold mb-0 text-warning">{{ db_stats.pending }}</div>
-        <div class="small text-muted">Verification Pending</div>
-        <small class="text-muted">status = 0 · click to view</small>
-      </a>
-      <div class="px-3">
-      <a href="{{ url_for('dashboard.start_processing') }}"
-         class="btn btn-sm w-100 mt-2 {% if db_stats.pending %}btn-primary{% else %}btn-outline-secondary disabled{% endif %}"
-         {% if not db_stats.pending %}aria-disabled="true" onclick="return false;"{% endif %}>
-        <i class="bi bi-lightning-charge me-1"></i> Start Processing{% if db_stats.pending %} ({{ db_stats.pending }}){% endif %}
-      </a>
-      {% if not db_stats.pending %}
-      <small class="text-muted mt-1">nothing to process</small>
-      {% endif %}
-      </div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', view='rejected') }}" class="text-decoration-none">
-    <div class="card card-modern text-center py-3 h-100 {% if db_view=='rejected' %}border-danger border-2{% endif %}">
-      <div class="stat-icon bg-danger bg-opacity-10 text-danger mx-auto mb-2"><i class="bi bi-x-circle"></i></div>
-      <div class="h4 fw-bold mb-0 text-danger">{{ db_stats.rejected }}</div>
-      <div class="small text-muted">Rejected Photos</div>
-      <small class="text-muted">status = 1 · click to view</small>
-    </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', view='no_photo') }}" class="text-decoration-none">
-    <div class="card card-modern text-center py-3 h-100 {% if db_view=='no_photo' %}border-secondary border-2{% endif %}">
-      <div class="stat-icon bg-secondary bg-opacity-10 text-secondary mx-auto mb-2"><i class="bi bi-image"></i></div>
-      <div class="h4 fw-bold mb-0 text-secondary">{{ db_stats.no_photo }}</div>
-      <div class="small text-muted">No Photos</div>
-      <small class="text-muted">no filename · click to view</small>
-    </div>
-    </a>
-  </div>
-</div>
-
-<!-- Processing status (this app's crop results) — always shown, including in DB views -->
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-  <h6 class="fw-bold mb-0"><i class="bi bi-cpu text-primary me-1"></i>Processing status (this app)</h6>
-  <small class="text-muted">crop results · click a card to open that status in the processed-photos list</small>
-</div>
-<div class="row g-3 mb-4">
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', status='good', per_page=per_page) }}" class="text-decoration-none">
-      <div class="card card-modern text-center py-3 {% if not db_view and status_filter=='good' %}border-success border-2{% endif %}">
-        <div class="stat-icon bg-success bg-opacity-10 text-success mx-auto mb-2"><i class="bi bi-check-circle"></i></div>
-        <div class="h4 fw-bold mb-0 text-success">{{ proc_counts.good }}</div>
-        <div class="small text-muted">Good <span class="text-muted">(already passport)</span></div>
-        <span class="badge {% if not db_view and status_filter=='good' %}bg-success{% else %}bg-light text-success border{% endif %} mt-1">good</span>
-      </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', status='auto_updated', per_page=per_page) }}" class="text-decoration-none">
-      <div class="card card-modern text-center py-3 {% if not db_view and status_filter=='auto_updated' %}border-primary border-2{% endif %}">
-        <div class="stat-icon bg-primary bg-opacity-10 text-primary mx-auto mb-2"><i class="bi bi-magic"></i></div>
-        <div class="h4 fw-bold mb-0 text-primary">{{ proc_counts.auto_updated }}</div>
-        <div class="small text-muted">Auto Updated <span class="text-muted">(cropped 354×455)</span></div>
-        <span class="badge {% if not db_view and status_filter=='auto_updated' %}bg-primary{% else %}bg-light text-primary border{% endif %} mt-1">auto_updated</span>
-      </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', status='manual_updated', per_page=per_page) }}" class="text-decoration-none">
-      <div class="card card-modern text-center py-3 {% if not db_view and status_filter=='manual_updated' %}border-info border-2{% endif %}">
-        <div class="stat-icon bg-info bg-opacity-10 text-info mx-auto mb-2"><i class="bi bi-scissors"></i></div>
-        <div class="h4 fw-bold mb-0 text-info">{{ proc_counts.manual_updated }}</div>
-        <div class="small text-muted">Manual Updated <span class="text-muted">(hand crop 354×455)</span></div>
-        <span class="badge {% if not db_view and status_filter=='manual_updated' %}bg-info text-dark{% else %}bg-light text-info border{% endif %} mt-1">manual_updated</span>
-      </div>
-    </a>
-  </div>
-  <div class="col-6 col-md-4 col-xl">
-    <a href="{{ url_for('photos.photos_list', status='failed', per_page=per_page) }}" class="text-decoration-none">
-      <div class="card card-modern text-center py-3 {% if not db_view and status_filter=='failed' %}border-danger border-2{% endif %}">
-        <div class="stat-icon bg-danger bg-opacity-10 text-danger mx-auto mb-2"><i class="bi bi-x-circle"></i></div>
-        <div class="h4 fw-bold mb-0 text-danger">{{ proc_counts.failed }}</div>
-        <div class="small text-muted">Crop Failed <span class="text-muted">(no face/uncrop etc)</span></div>
-        <span class="badge {% if not db_view and status_filter=='failed' %}bg-danger{% else %}bg-light text-danger border{% endif %} mt-1">failed</span>
-      </div>
-    </a>
+<!-- Status filters: database counts, then this app's crop results -->
+<div class="work-bar">
+  <nav class="status-pills" aria-label="Database status">
+    {% for key, label, n, color in (
+      ('registered', 'Registered', db_stats.registered, 'secondary'), ('photos', 'Photos', db_stats.photos, 'primary'),
+      ('done', 'Done', db_stats.done, 'success'), ('pending', 'Pending', db_stats.pending, 'warning'),
+      ('rejected', 'Rejected', db_stats.rejected, 'danger'), ('no_photo', 'No photo', db_stats.no_photo, 'secondary')) %}
+    <a href="{{ url_for('photos.photos_list', view=key, per_page=per_page) }}" class="{{ 'on' if db_view == key }}" {% if db_view == key %}aria-current="page"{% endif %}>{{ label }} <b class="text-{{ color }}">{{ n }}</b></a>
+    {% endfor %}
+  </nav>
+  <nav class="status-pills" aria-label="Crop results">
+    <span class="pill-title">Crop:</span>
+    {% for key, label, n, color in (
+      ('good', 'Good', proc_counts.good, 'success'), ('auto_updated', 'Auto', proc_counts.auto_updated, 'primary'),
+      ('manual_updated', 'Manual', proc_counts.manual_updated, 'info'), ('failed', 'Failed', proc_counts.failed, 'danger')) %}
+    <a href="{{ url_for('photos.photos_list', status=key, per_page=per_page) }}" class="{{ 'on' if not db_view and status_filter == key }}" {% if not db_view and status_filter == key %}aria-current="page"{% endif %}>{{ label }} <b class="text-{{ color }}">{{ n }}</b></a>
+    {% endfor %}
+  </nav>
+  <div class="ms-auto d-flex gap-2">
+    <a href="{{ url_for('dashboard.start_processing') }}" class="btn btn-sm {% if db_stats.pending %}btn-outline-primary{% else %}btn-outline-secondary disabled{% endif %}" {% if not db_stats.pending %}aria-disabled="true" onclick="return false;"{% endif %}><i class="bi bi-lightning-charge me-1"></i>Start Processing</a>
+    <a href="{{ url_for('logs.logs_list', page=1) }}" class="btn btn-sm btn-outline-secondary" title="Photo logs and restore"><i class="bi bi-clock-history me-1"></i>Logs</a>
+    <a href="{{ url_for('dashboard.dashboard') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Dashboard</a>
   </div>
 </div>
 
@@ -152,191 +115,177 @@
 </div>
 {% else %}
 
-<!-- Filter + Search -->
-<div class="card card-modern mb-4">
-  <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between">
-    <div class="text-muted small">{% if db_view %}Search within {{ db_view_label }}{% else %}Use the status cards above to filter · search below{% endif %}</div>
-    <form method="get" class="d-flex gap-2">
-      <input type="hidden" name="status" value="{{ status_filter }}">
-      {% if db_view %}<input type="hidden" name="view" value="{{ db_view }}">{% endif %}
-      <select name="per_page" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
-        <option value="100" {% if per_page==100 %}selected{% endif %}>100</option>
-        <option value="200" {% if per_page==200 %}selected{% endif %}>200</option>
-        <option value="500" {% if per_page==500 %}selected{% endif %}>500</option>
-        <option value="1000" {% if per_page==1000 %}selected{% endif %}>1000</option>
-      </select>
-      <input type="text" name="q" value="{{ search }}" placeholder="Search name, email, mobile..." class="form-control form-control-sm" style="min-width:260px;">
-      <button class="btn btn-sm btn-outline-primary" type="submit"><i class="bi bi-search"></i></button>
-      {% if search %}<a href="{{ url_for('photos.photos_list', status=status_filter, per_page=per_page, view=db_view) }}" class="btn btn-sm btn-outline-secondary">Clear</a>{% endif %}
-    </form>
+<!-- Search + S3 upload (AUTO_UPDATED + MANUAL_UPDATED; old DB photo backed up to del_profile_logs) -->
+<div class="work-bar">
+  <form method="post" action="{{ url_for('photos.photos_list') }}" class="d-flex gap-2">
+    <input type="hidden" name="status" value="{{ status_filter }}">
+    {% if db_view %}<input type="hidden" name="view" value="{{ db_view }}">{% endif %}
+    <input type="text" name="q" value="{{ search }}" placeholder="Search name, email, mobile..." aria-label="Search photos" class="form-control form-control-sm" style="width:240px;">
+    <button class="btn btn-sm btn-outline-primary" type="submit" aria-label="Search"><i class="bi bi-search"></i></button>
+    {% if search %}<a href="{{ url_for('photos.photos_list', status=status_filter, per_page=per_page, view=db_view) }}" class="btn btn-sm btn-outline-secondary">Clear</a>{% endif %}
+    <select name="per_page" class="form-select form-select-sm" style="width:auto;" aria-label="Photos per page" onchange="this.form.submit()">
+      {% for n in (100, 200, 500, 1000) %}<option value="{{ n }}" {% if per_page==n %}selected{% endif %}>{{ n }} per page</option>{% endfor %}
+    </select>
+  </form>
+  <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+    <span class="badge bg-light text-dark border" id="s3-selected-count">0 selected</span>
+    {% if status_filter == 'failed' and not db_view and items %}
+    <button id="remove-selected-btn" class="btn btn-danger btn-sm" onclick="removeSelectedPhotos()" disabled><i class="bi bi-trash me-1"></i>Remove selected</button>
+    {% endif %}
+    <button id="s3-upload-btn" class="btn btn-primary btn-sm" onclick="startS3Upload(false)" title="Uploads only the checked photos. The old photo is kept in Logs."><i class="bi bi-cloud-upload me-1"></i>Upload selected to S3</button>
+    <button id="s3-retry-btn" class="btn btn-outline-secondary btn-sm" onclick="startS3Upload(true)" title="Retry failed uploads (Good photos are never re-uploaded)"><i class="bi bi-arrow-repeat me-1"></i>Force re-upload</button>
+    <button id="s3-test-btn" class="btn btn-outline-info btn-sm" onclick="testS3Connection(this)" title="Check S3 credentials, bucket and write permission"><i class="bi bi-activity me-1"></i>Test S3</button>
   </div>
 </div>
+<div id="s3-progress" class="small text-muted mb-2" style="display:none;"></div>
 
-<div class="text-muted small mb-2">Showing {{ items|length }} of {{ total }} photos — page {{ page }} of {{ total_pages }} — {% if db_view %}view: <strong>{{ db_view_label }}</strong>{% else %}status: <strong>{{ status_filter }}</strong>{% endif %} {% if search %}· search: "{{ search }}"{% endif %}</div>
-
-<!-- S3 Bulk Upload (AUTO_UPDATED + MANUAL_UPDATED; old DB photo backed up to del_profile_logs) -->
-<div class="card card-modern mb-4 border-0" style="border-left:4px solid #0d6efd !important;">
-  <div class="card-body d-flex flex-wrap gap-3 align-items-center justify-content-between py-3">
-    <div>
-      <div class="fw-semibold"><i class="bi bi-cloud-upload me-1 text-primary"></i>Upload to S3 <span class="badge bg-light text-dark border ms-1">auto_updated + manual_updated</span>
-        <span class="badge bg-primary ms-2" id="s3-selected-count">0 selected</span>
-      </div>
-      <small class="text-muted">Only <strong>checked</strong> boxes below are uploaded to <code>delegate_photo/&lt;conf_key&gt;/&lt;id&gt;-&lt;name&gt;-&lt;Ymd-His&gt;.jpg</code>. Old <code>del_img_path</code>/<code>filename</code> backed up to <code>del_profile_logs</code> in same transaction. Uploaded photos move to <strong>Good</strong> status.</small>
-      <div class="mt-1">
-        <a href="#" class="small me-2" onclick="setAllS3Checks(true); return false;">Select all on page</a>
-        <a href="#" class="small text-muted" onclick="setAllS3Checks(false); return false;">Clear all</a>
-      </div>
-      <div id="s3-progress" class="small text-muted mt-1" style="display:none;"></div>
-    </div>
-    <div class="d-flex gap-2">
-      <button id="s3-upload-btn" class="btn btn-primary btn-sm" onclick="startS3Upload(false)"><i class="bi bi-cloud-upload me-1"></i>Upload selected to S3</button>
-      <button id="s3-retry-btn" class="btn btn-outline-secondary btn-sm" onclick="startS3Upload(true)" title="Retry failed uploads (Good photos are never re-uploaded)"><i class="bi bi-arrow-repeat me-1"></i>Force re-upload</button>
-      <button id="s3-test-btn" class="btn btn-outline-info btn-sm" onclick="testS3Connection(this)" title="Check S3 credentials, bucket and write permission"><i class="bi bi-activity me-1"></i>Test S3</button>
-    </div>
-  </div>
-</div>
-
-<!-- Grid -->
-<div class="row g-3">
+<!-- Photo table -->
+{% if items %}
+{# The S3 column appears only when this page has photos that can be selected for upload. #}
+{% set ns = namespace(can_select=false) %}
+{% for item in items %}{% if item.status in ('AUTO_UPDATED', 'MANUAL_UPDATED') and item.preview_path %}{% set ns.can_select = true %}{% endif %}{% endfor %}
+{% set can_remove = status_filter == 'failed' and not db_view and items %}
+<div class="card card-modern photo-panel">
+<div class="photo-scroll">
+<table class="table table-hover align-middle mb-0 photo-table">
+  <thead>
+    <tr>
+     <th>No.</th><th>Delegate</th>
+      {% if ns.can_select or can_remove %}
+      <th class="s3-head">
+        <div class="dropdown d-inline-flex align-items-center">
+          <input type="checkbox" class="form-check-input m-0" id="s3-check-all" aria-label="Select all photos on this page" onchange="setAllS3Checks(this.checked)">
+          <button type="button" class="s3-menu dropdown-toggle" id="s3-menu-btn" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false">{{ 'Select' if can_remove else 'S3' }}</button>
+          <ul class="dropdown-menu" aria-labelledby="s3-menu-btn">
+            <li><button type="button" class="dropdown-item" onclick="setAllS3Checks(true)"><i class="bi bi-check2-square me-2"></i>Select all</button></li>
+            <li><button type="button" class="dropdown-item" onclick="setAllS3Checks(false)"><i class="bi bi-square me-2"></i>Clear all</button></li>
+            <li><button type="button" class="dropdown-item" onclick="invertS3Checks()"><i class="bi bi-arrow-left-right me-2"></i>Invert</button></li>
+          </ul>
+        </div>
+      </th>
+      {% endif %}
+      <th>Original</th><th>Cropped</th><th>Result</th><th>Photo status</th><th class="text-end">Action</th>
+    </tr>
+  </thead>
+  <tbody>
   {% for item in items %}
   {% set rec = item.record %}
   {% set delegate_id = rec.delegate_id %}
   {% set preview_file = item.preview_path | basename if item.preview_path else '' %}
-  {% set original_file = item.original_path | basename if item.original_path else '' %}
-  <div class="col-md-6 col-lg-4">
-    <div class="card card-modern h-100 overflow-hidden">
-      {% if item.status == 'GOOD' %}
-      <div class="d-flex bg-white flex-column align-items-center justify-content-center p-2" style="height: 190px;">
-        <small class="text-muted mb-1" style="font-size:0.7rem;">PASSPORT GOOD — ORIGINAL (354×455)</small>
-        {% if item.preview_path %}
-          <img src="{{ url_for('photos.serve_image', filename=preview_file) }}" alt="good passport photo" class="img-fluid rounded border" style="max-height:155px; object-fit:contain; border-color:#198754 !important;">
-        {% elif item.original_path %}
-          <img src="{{ url_for('photos.serve_original_image', delegate_id=delegate_id) }}" alt="original" class="img-fluid rounded border" style="max-height:155px; object-fit:contain; border-color:#198754 !important;" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
-          <small class="text-muted" style="display:none;">no image</small>
-        {% elif item.original_url %}
-          <img src="{{ item.original_url }}" alt="original" class="img-fluid rounded border" style="max-height:155px; object-fit:contain; border-color:#198754 !important;" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
-          <small class="text-muted" style="display:none;">not downloaded</small>
-        {% else %}
-          <i class="bi bi-image text-muted" style="font-size:2rem;"></i>
-        {% endif %}
-      </div>
-      {% else %}
-      <div class="d-flex" style="height: 190px;">
-        <div class="flex-fill bg-light d-flex flex-column align-items-center justify-content-center p-2 border-end" style="width:50%;">
-          <small class="text-muted mb-1" style="font-size:0.7rem;">ORIGINAL</small>
-          {% if item.original_path and preview_file %}
-            <img src="{{ url_for('photos.serve_original_image', delegate_id=delegate_id) }}" alt="original" class="img-fluid rounded" style="max-height:150px; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
-            <small class="text-muted" style="display:none;">no image</small>
-          {% elif item.original_url %}
-            <img src="{{ item.original_url }}" alt="original" class="img-fluid rounded" style="max-height:150px; object-fit:contain;" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
-            <small class="text-muted" style="display:none;">not downloaded</small>
-          {% else %}
-            <i class="bi bi-image text-muted" style="font-size:2rem;"></i>
-          {% endif %}
-        </div>
-        <div class="flex-fill bg-white d-flex flex-column align-items-center justify-content-center p-2" style="width:50%;">
-          <small class="text-muted mb-1" style="font-size:0.7rem;">
-            {% if item.status=='GOOD' %}PASSPORT GOOD{% elif item.status=='MANUAL_UPDATED' %}MANUAL 354×455{% elif item.status=='AUTO_UPDATED' %}CROPPED 354×455{% elif item.status=='PENDING' %}PENDING VERIFICATION{% elif item.status=='REJECTED' %}REJECTED{% elif item.status=='NO_PHOTO' %}NO PHOTO{% else %}CROP FAILED{% endif %}
-          </small>
-          {% if item.preview_path %}
-            <img src="{{ url_for('photos.serve_image', filename=preview_file) }}" alt="cropped" class="img-fluid rounded border" style="max-height:150px; object-fit:contain; {% if item.status=='GOOD' %}border-color:#198754 !important;{% elif item.status=='FAILED' %}border-color:#dc3545 !important;{% endif %}">
-          {% else %}
-            {% if item.status in ('PENDING', 'NO_PHOTO') %}
-            <div class="text-center text-muted">
-              <i class="bi bi-hourglass-split" style="font-size:2rem;"></i>
-              <small class="d-block mt-1">{% if item.status == 'NO_PHOTO' %}No photo uploaded{% else %}Not processed yet{% endif %}</small>
-            </div>
-            {% else %}
-            <div class="text-center">
-              <i class="bi bi-x-circle text-danger" style="font-size:2rem;"></i>
-              <small class="d-block text-danger mt-1">{{ item.detail }}</small>
-            </div>
-            {% endif %}
-          {% endif %}
-        </div>
-      </div>
+  {% set can_upload = item.status in ('AUTO_UPDATED', 'MANUAL_UPDATED') and item.preview_path %}
+  <tr>
+    <td class="text-muted">{{ rec.delegate_no or delegate_id }}</td>
+    <td class="photo-person">
+      <div class="fw-semibold">{{ rec.full_name or '—' }}</div>
+      <div class="small text-muted text-break">{{ rec.mobile or 'no mobile' }} · {{ rec.email or 'no email' }}</div>
+      <div class="text-muted text-break" style="font-size:0.72rem;">ID {{ delegate_id }} · {{ rec.del_img_filename or '' }}</div>
+    </td>
+    {% if ns.can_select or can_remove %}
+    <td class="s3-cell">
+      {% if can_upload %}
+      <label for="s3-check-{{ delegate_id }}" class="s3-pick rounded border p-2 d-inline-flex" style="cursor:pointer; background:#eef4ff; border-color:#c9dbff !important;" title="Include in S3 bulk upload">
+        <input class="form-check-input s3-select m-0" type="checkbox" value="{{ delegate_id }}" data-status="{{ item.status }}" id="s3-check-{{ delegate_id }}" aria-label="Include {{ rec.full_name or delegate_id }} in S3 bulk upload" checked onchange="updateSelectedCount()">
+      </label>
+      {% elif can_remove %}
+      <label class="rounded border p-2 d-inline-flex" style="cursor:pointer;" title="Select to remove">
+        <input class="form-check-input remove-select m-0" type="checkbox" value="{{ delegate_id }}" aria-label="Select {{ rec.full_name or delegate_id }} to remove the photo" onchange="updateSelectedCount()">
+      </label>
       {% endif %}
-      <div class="card-body p-3">
-        {% if item.status in ('AUTO_UPDATED', 'MANUAL_UPDATED') and item.preview_path %}
-        <label for="s3-check-{{ delegate_id }}" class="s3-pick d-flex align-items-center gap-2 rounded border px-2 py-1 mb-2 small fw-semibold" style="cursor:pointer; background:#eef4ff; border-color:#c9dbff !important; color:#2b4acb;">
-          <input class="form-check-input s3-select mt-0" style="width:1.15rem; height:1.15rem; cursor:pointer; flex-shrink:0;" type="checkbox" value="{{ delegate_id }}" data-status="{{ item.status }}" id="s3-check-{{ delegate_id }}" checked onchange="updateSelectedCount()">
-          <i class="bi bi-cloud-upload"></i><span>Include in S3 bulk upload</span>
-        </label>
+    </td>
+    {% endif %}
+    <td>
+      {% if item.original_path and preview_file %}
+        <button type="button" class="photo-open" title="Click to crop" aria-label="Crop {{ rec.full_name }}" onclick='openCropModal({{ delegate_id }}, {{ rec.full_name|tojson }})'>
+        <img src="{{ url_for('photos.serve_original_image', delegate_id=delegate_id) }}" alt="original" class="photo-thumb" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
+        <small class="text-muted" style="display:none;">no image</small>
+        </button>
+      {% elif item.original_url %}
+        <button type="button" class="photo-open" title="Click to crop" aria-label="Crop {{ rec.full_name }}" onclick='openCropModal({{ delegate_id }}, {{ rec.full_name|tojson }})'>
+        <img src="{{ item.original_url }}" alt="original" class="photo-thumb" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'">
+        <small class="text-muted" style="display:none;">not downloaded</small>
+        </button>
+      {% else %}
+        <span class="text-muted">—</span>
+      {% endif %}
+    </td>
+    <td>
+      {% if item.preview_path %}
+        <button type="button" class="photo-open" title="Click to crop" aria-label="Crop {{ rec.full_name }}" onclick='openCropModal({{ delegate_id }}, {{ rec.full_name|tojson }})'>
+        <img src="{{ url_for('photos.serve_image', filename=preview_file) }}" alt="cropped" class="photo-thumb" loading="lazy" style="border-color:{% if item.status == 'FAILED' %}#dc3545{% elif item.status == 'GOOD' %}#198754{% else %}#0d6efd{% endif %};">
+        </button>
+      {% else %}
+        <span class="text-muted">—</span>
+      {% endif %}
+    </td>
+    <td>
+      {% if item.status=='GOOD' %}
+        <span class="badge bg-success"><i class="bi bi-patch-check me-1"></i>verification done</span>
+      {% elif item.status=='AUTO_UPDATED' %}
+        <span class="badge bg-primary"><i class="bi bi-magic me-1"></i>auto_updated</span>
+      {% elif item.status=='MANUAL_UPDATED' %}
+        <span class="badge bg-info text-dark"><i class="bi bi-scissors me-1"></i>manual_updated</span>
+      {% elif item.status=='PENDING' %}
+        <span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>pending</span>
+      {% elif item.status=='REJECTED' %}
+        <span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>rejected</span>
+      {% elif item.status=='NO_PHOTO' %}
+        <span class="badge bg-secondary"><i class="bi bi-image me-1"></i>no photo</span>
+      {% else %}
+        <span class="badge bg-danger"><i class="bi bi-exclamation-triangle me-1"></i>failed</span>
+      {% endif %}
+      <div class="small text-muted mt-1 photo-detail">{{ item.detail }}</div>
+      <div class="small">
+        {% if item.s3_status == 'UPLOADED' %}
+          {% if item.s3_url %}<a href="{{ item.s3_url }}" target="_blank">S3 view</a>{% endif %}
+        {% elif item.s3_status == 'FAILED' %}
+          <span class="text-danger" title="{{ item.s3_error or '' }}"><i class="bi bi-cloud-slash me-1"></i>S3 failed</span>
+        {% else %}
+          <span class="text-muted"><i class="bi bi-cloud me-1"></i>S3 pending</span>
         {% endif %}
-        <div class="d-flex justify-content-between align-items-start mb-1">
-          <h6 class="mb-0 fw-semibold" style="font-size:0.95rem;">{{ rec.full_name or '—' }}</h6>
-          {% if item.status=='GOOD' %}
-            <span class="badge bg-success"><i class="bi bi-patch-check me-1"></i>verification done</span>
-          {% elif item.status=='AUTO_UPDATED' %}
-            <span class="badge bg-primary"><i class="bi bi-magic me-1"></i>auto_updated</span>
-          {% elif item.status=='MANUAL_UPDATED' %}
-            <span class="badge bg-info text-dark"><i class="bi bi-scissors me-1"></i>manual_updated</span>
-          {% elif item.status=='PENDING' %}
-            <span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>pending</span>
-          {% elif item.status=='REJECTED' %}
-            <span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>rejected</span>
-          {% elif item.status=='NO_PHOTO' %}
-            <span class="badge bg-secondary"><i class="bi bi-image me-1"></i>no photo</span>
-          {% else %}
-            <span class="badge bg-danger"><i class="bi bi-exclamation-triangle me-1"></i>failed</span>
-          {% endif %}
-        </div>
-        <div class="small text-muted mb-2">#{{ rec.delegate_no or delegate_id }} · {{ item.detail }}</div>
-        <div class="mb-2 d-flex flex-wrap gap-1 align-items-center" id="ps-wrap-{{ delegate_id }}">
-          <span class="small text-muted">Photo status:</span>
-          <select class="form-select form-select-sm d-inline-block" style="width:auto; min-width:170px;" id="ps-select-{{ delegate_id }}">
-            <option value="0" {% if rec.profile_photo_status == 0 or rec.profile_photo_status == '0' %}selected{% endif %}>Pending (0)</option>
-            <option value="2" {% if rec.profile_photo_status == 2 or rec.profile_photo_status == '2' %}selected{% endif %}>Done (2)</option>
-            <option value="1" {% if rec.profile_photo_status == 1 or rec.profile_photo_status == '1' %}selected{% endif %}>Rejected (1)</option>
-          </select>
-          <button type="button" class="btn btn-sm btn-success" id="ps-save-{{ delegate_id }}" title="Save photo status" onclick="savePhotoStatus({{ delegate_id }}, this)">
-            <i class="bi bi-check-lg"></i>
-          </button>
-          <span class="small" id="ps-msg-{{ delegate_id }}" style="display:none;"></span>
-        </div>
-        <div class="mb-2">
-          {% if item.s3_status == 'UPLOADED' %}
-            {% if item.s3_url %}<a href="{{ item.s3_url }}" target="_blank" class="small">S3 view</a>{% endif %}
-          {% elif item.s3_status == 'FAILED' %}
-            <span class="badge bg-danger" title="{{ item.s3_error or '' }}"><i class="bi bi-cloud-slash me-1"></i>S3 failed</span>
-          {% else %}
-            <span class="badge bg-light text-muted border"><i class="bi bi-cloud me-1"></i>S3 pending</span>
-          {% endif %}
-        </div>
-        <div class="small">
-          <div><i class="bi bi-envelope me-1 text-muted"></i>{{ rec.email or 'no email' }}</div>
-          <div><i class="bi bi-phone me-1 text-muted"></i>{{ rec.mobile or 'no mobile' }}</div>
-          <div class="text-muted" style="font-size:0.8rem;">ID {{ delegate_id }} · {{ rec.del_img_filename or '' }}</div>
-        </div>
-        <button class="btn btn-sm {% if item.status=='NO_PHOTO' %}btn-warning{% else %}btn-primary{% endif %} w-100 mt-3" onclick='openCropModal({{ delegate_id }}, {{ rec.full_name|tojson }}{% if item.status=='NO_PHOTO' %}, "upload"{% endif %})'>
+      </div>
+    </td>
+    <td>
+      {% set photo_status = rec.profile_photo_status|string if rec.profile_photo_status|string in ('1', '2') else '0' %}
+      <div class="btn-group btn-group-sm status-group" role="group" id="ps-wrap-{{ delegate_id }}" aria-label="Photo status of {{ rec.full_name or delegate_id }}">
+        {% for value, label in (('0', 'Pending'), ('2', 'Done'), ('1', 'Rejected')) %}
+        <button type="button" class="btn" data-value="{{ value }}" aria-pressed="{{ 'true' if photo_status == value else 'false' }}" onclick="savePhotoStatus({{ delegate_id }}, this)">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <span class="small" id="ps-msg-{{ delegate_id }}" role="status" style="display:none;"></span>
+    </td>
+    <td>
+      <div class="photo-actions">
+        <button class="btn btn-sm {% if item.status=='NO_PHOTO' %}btn-warning{% else %}btn-primary{% endif %}" onclick='openCropModal({{ delegate_id }}, {{ rec.full_name|tojson }}{% if item.status=='NO_PHOTO' %}, "upload"{% endif %})'>
           {% if item.status=='NO_PHOTO' %}<i class="bi bi-cloud-upload me-1"></i>Upload & Crop{% else %}<i class="bi bi-crop me-1"></i>Crop{% endif %}
         </button>
-        {% if item.status in ('AUTO_UPDATED', 'MANUAL_UPDATED') and item.preview_path %}
-        <button id="s3-single-{{ delegate_id }}" class="btn btn-sm btn-outline-success w-100 mt-2" onclick="uploadSinglePhoto({{ delegate_id }}, this)">
-          <i class="bi bi-cloud-upload me-1"></i>Upload to S3
-        </button>
-        <div id="s3-single-msg-{{ delegate_id }}" class="small mt-1" style="display:none;"></div>
+        {% if can_upload %}
+        <button id="s3-single-{{ delegate_id }}" class="btn btn-sm btn-outline-success" onclick="uploadSinglePhoto({{ delegate_id }}, this)"><i class="bi bi-cloud-upload me-1"></i>Upload to S3</button>
+        <div id="s3-single-msg-{{ delegate_id }}" class="small" style="display:none;"></div>
         {% endif %}
         {% if item.status != 'NO_PHOTO' %}
-        <button id="rm-{{ delegate_id }}" class="btn btn-sm btn-outline-danger w-100 mt-2" onclick='removePhoto({{ delegate_id }}, {{ (rec.delegate_no or delegate_id)|tojson }}, this)'>
-          <i class="bi bi-trash me-1"></i>Remove photo
-        </button>
-        <div id="rm-msg-{{ delegate_id }}" class="small mt-1" style="display:none;"></div>
+        <button id="rm-{{ delegate_id }}" class="btn btn-sm btn-outline-danger" onclick='removePhoto({{ delegate_id }}, {{ (rec.delegate_no or delegate_id)|tojson }}, this)'><i class="bi bi-trash me-1"></i>Remove photo</button>
+        <div id="rm-msg-{{ delegate_id }}" class="small" style="display:none;"></div>
         {% endif %}
       </div>
-    </div>
-  </div>
+    </td>
+  </tr>
   {% endfor %}
+  </tbody>
+</table>
 </div>
+</div>
+{% endif %}
 
 {% if items|length == 0 %}
 <div class="alert alert-info mt-4">No photos match {% if db_view %}view "{{ db_view_label }}"{% else %}status "{{ status_filter }}"{% endif %} {% if search %}and search "{{ search }}"{% endif %}.</div>
 {% endif %}
 
-<!-- Pagination -->
+<!-- Count + pagination -->
+<div class="work-foot">
+<span class="text-muted small">Showing {{ items|length }} of {{ total }} · {% if db_view %}{{ db_view_label }}{% else %}{{ status_filter }}{% endif %}{% if search %} · "{{ search }}"{% endif %}</span>
 {% if total_pages > 1 %}
-<nav class="mt-4">
-  <ul class="pagination justify-content-center">
+<nav aria-label="Pages">
+  <ul class="pagination pagination-sm mb-0">
     <li class="page-item {% if page<=1 %}disabled{% endif %}"><a class="page-link" href="{{ url_for('photos.photos_list', status=status_filter, page=page-1, per_page=per_page, q=search, view=db_view) }}">Prev</a></li>
     {% for p in range(1, total_pages+1) %}
       {% if p==page %}
@@ -351,85 +300,59 @@
   </ul>
 </nav>
 {% endif %}
+</div>
 
 {% endif %}
 
 <!-- Manual Crop Modal -->
-<div class="modal fade" id="cropModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title"><i class="bi bi-crop me-2 text-primary"></i>Manual Crop <span class="text-muted" style="font-weight:400;">— <span id="cropModalName"></span> <small id="cropModalId" class="text-muted"></small></span> <span class="badge bg-light text-dark border ms-2" style="font-size:0.7rem;">{{ OUTPUT_WIDTH|default(354) }}×{{ OUTPUT_HEIGHT|default(455) }} px</span></h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-      </div>
-      <div class="modal-body">
-        <!-- Source selector -->
-        <ul class="nav nav-pills mb-3" id="sourceTabs" role="tablist">
-          <li class="nav-item" role="presentation">
-            <button class="nav-link active" id="tab-original" data-bs-toggle="pill" data-bs-target="#pane-original" type="button" onclick="switchSource('original')"><i class="bi bi-image me-1"></i>Original</button>
-          </li>
-          <li class="nav-item" role="presentation">
-            <button class="nav-link" id="tab-cropped" data-bs-toggle="pill" data-bs-target="#pane-cropped" type="button" onclick="switchSource('cropped')"><i class="bi bi-aspect-ratio me-1"></i>Already Cropped</button>
-          </li>
-          <li class="nav-item" role="presentation">
-            <button class="nav-link" id="tab-upload" data-bs-toggle="pill" data-bs-target="#pane-upload" type="button" onclick="switchSource('upload')"><i class="bi bi-cloud-upload me-1"></i>Upload New</button>
-          </li>
-        </ul>
-        <div class="tab-content mb-3">
-          <div class="tab-pane fade show active" id="pane-original"> <small class="text-muted">Using original downloaded photo as source (served via the app, cached on first open).</small></div>
-          <div class="tab-pane fade" id="pane-cropped"><small class="text-muted">Using already cropped <code>{{ OUTPUT_WIDTH|default(354) }}×{{ OUTPUT_HEIGHT|default(455) }}</code> image as source for re-crop.</small></div>
-          <div class="tab-pane fade" id="pane-upload">
-            <input type="file" id="uploadInput" accept="image/*" class="form-control form-control-sm">
-            <small class="text-muted">Choose a new image from your computer. It will be loaded into the cropper.</small>
-          </div>
+<div class="modal fade" id="cropModal" tabindex="-1" aria-labelledby="cropModalName" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content crop-window">
+      <div class="crop-head">
+        <div class="crop-who">
+          <h5 class="mb-0 text-truncate" id="cropModalName"></h5>
+          <small id="cropModalId" class="text-muted text-nowrap"></small>
         </div>
-
-        <div class="row g-3">
-          <div class="col-lg-8">
-            <div class="border rounded bg-light d-flex align-items-center justify-content-center" style="height:520px; max-height:65vh; min-height:450px; overflow:hidden; position:relative; background:#f8f9fa;">
-              <img id="cropperImage" crossorigin="anonymous" style="max-width:100%; max-height:100%; display:block;" alt="crop source">
-              <div id="cropperPlaceholder" class="text-muted p-4 text-center">
-                <i class="bi bi-image" style="font-size:2rem;"></i><br>Select a source above
-              </div>
-            </div>
-            <!-- Toolbar -->
-            <div class="d-flex flex-wrap gap-2 mt-3 align-items-center">
-              <div class="btn-group btn-group-sm">
-                <button class="btn btn-outline-secondary" onclick="rotateLeft()" title="Rotate -90°"><i class="bi bi-arrow-counterclockwise"></i> Left</button>
-                <button class="btn btn-outline-secondary" onclick="rotateRight()" title="Rotate +90°"><i class="bi bi-arrow-clockwise"></i> Right</button>
-              </div>
-              <div class="btn-group btn-group-sm">
-                <button class="btn btn-outline-secondary" onclick="zoomIn()"><i class="bi bi-zoom-in"></i></button>
-                <button class="btn btn-outline-secondary" onclick="zoomOut()"><i class="bi bi-zoom-out"></i></button>
-                <button class="btn btn-outline-secondary" onclick="resetCropper()">Reset</button>
-              </div>
-              <small class="text-muted ms-auto"><i class="bi bi-info-circle me-1"></i>Drag to position, scroll to zoom, fixed <strong>{{ OUTPUT_WIDTH|default(354) }}×{{ OUTPUT_HEIGHT|default(455) }}</strong> aspect</small>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="crop-body">
+        <div class="crop-main">
+          <div class="crop-source">
+            <ul class="nav crop-tabs" id="sourceTabs" role="tablist">
+              <li class="nav-item" role="presentation"><button class="nav-link active" id="tab-original" data-bs-toggle="pill" data-bs-target="#pane-original" type="button" onclick="switchSource('original')">Original</button></li>
+              <li class="nav-item" role="presentation"><button class="nav-link" id="tab-cropped" data-bs-toggle="pill" data-bs-target="#pane-cropped" type="button" onclick="switchSource('cropped')">Already cropped</button></li>
+              <li class="nav-item" role="presentation"><button class="nav-link" id="tab-upload" data-bs-toggle="pill" data-bs-target="#pane-upload" type="button" onclick="switchSource('upload')">Upload new</button></li>
+            </ul>
+            <div class="tab-content">
+              <div class="tab-pane fade show active" id="pane-original"></div>
+              <div class="tab-pane fade" id="pane-cropped"></div>
+              <div class="tab-pane fade" id="pane-upload"><input type="file" id="uploadInput" accept="image/*" class="form-control form-control-sm" aria-label="Choose a new photo"></div>
             </div>
           </div>
-          <div class="col-lg-4">
-            <div class="card">
-              <div class="card-header py-2"><small class="fw-semibold"><i class="bi bi-eye me-1"></i>Live Preview – {{ OUTPUT_WIDTH|default(354) }}×{{ OUTPUT_HEIGHT|default(455) }}</small></div>
-              <div class="card-body d-flex flex-column align-items-center">
-                <div id="livePreview" style="width:100%; max-width:320px; height:426px; overflow:hidden; border:1px solid #dee2e6; border-radius:8px; background:#f8f9fa;"></div>
-                <small class="text-muted mt-2" style="font-size:0.7rem;">Exact passport size after Save</small>
-                <div class="mt-3 w-100">
-                  <div class="d-flex justify-content-between small text-muted"><span>Width</span><strong>{{ OUTPUT_WIDTH|default(354) }} px</strong></div>
-                  <div class="d-flex justify-content-between small text-muted"><span>Height</span><strong>{{ OUTPUT_HEIGHT|default(455) }} px</strong></div>
-                  <div class="d-flex justify-content-between small text-muted"><span>Aspect</span><strong>0.78</strong></div>
-                </div>
-                <div id="cropStatus" class="small text-muted mt-2"></div>
-              </div>
-            </div>
-            <div class="alert alert-light border small mt-3 mb-0">
-              <i class="bi bi-lightbulb text-warning me-1"></i> Tip: Keep face centered, leave ~20% top padding for head. Use rotate if photo is tilted.
+          <div class="crop-stage">
+            <img id="cropperImage" crossorigin="anonymous" style="max-width:100%; max-height:100%; display:block;" alt="crop source">
+            <div id="cropperPlaceholder" class="text-muted p-4 text-center">
+              <i class="bi bi-image" style="font-size:2rem;"></i><br>Select a source above
             </div>
           </div>
         </div>
+        <div class="crop-side">
+          <div class="crop-label">Preview <span>{{ OUTPUT_WIDTH|default(354) }} × {{ OUTPUT_HEIGHT|default(455) }}</span></div>
+          <div id="livePreview" style="aspect-ratio:{{ OUTPUT_WIDTH|default(354) }}/{{ OUTPUT_HEIGHT|default(455) }};"></div>
+          <div class="crop-tools" role="group" aria-label="Adjust photo">
+            <button type="button" onclick="zoomOut()" title="Zoom out"><i class="bi bi-zoom-out"></i>Zoom out</button>
+            <button type="button" onclick="zoomIn()" title="Zoom in"><i class="bi bi-zoom-in"></i>Zoom in</button>
+            <button type="button" onclick="rotateLeft()" title="Rotate left"><i class="bi bi-arrow-counterclockwise"></i>Left</button>
+            <button type="button" onclick="rotateRight()" title="Rotate right"><i class="bi bi-arrow-clockwise"></i>Right</button>
+            <button type="button" class="wide" onclick="resetCropper()">Reset</button>
+          </div>
+        </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-        <button type="button" class="btn btn-primary" id="saveCropBtn" onclick="saveCrop()"><i class="bi bi-check-lg me-1"></i>Save Crop ({{ OUTPUT_WIDTH|default(354) }}×{{ OUTPUT_HEIGHT|default(455) }})</button>
-        <button type="button" class="btn btn-success" id="saveUploadBtn" onclick="saveCropAndUpload()"><i class="bi bi-cloud-upload me-1"></i>Save & Upload to S3</button>
+      <div class="crop-foot">
+        <div id="cropStatus" class="small text-muted me-auto" role="status"></div>
+        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-outline-primary" id="saveCropBtn" onclick="saveCrop()"><i class="bi bi-check-lg me-1"></i>Save Crop</button>
+        <button type="button" class="btn btn-primary" id="saveUploadBtn" onclick="saveCropAndUpload()"><i class="bi bi-cloud-upload me-1"></i>Save & Upload to S3</button>
       </div>
     </div>
   </div>
@@ -656,7 +579,7 @@ function initCropper() {
     checkCrossOrigin: false,
     preview: '#livePreview',
   });
-  document.getElementById('cropStatus').textContent = 'Ready — drag border to adjust, then Save';
+  document.getElementById('cropStatus').textContent = 'Drag to position, scroll to zoom';
 }
 
 function destroyCropper() {
@@ -752,7 +675,7 @@ function saveCrop() {
   const btn = document.getElementById('saveCropBtn');
   const OUT_W = {{ OUTPUT_WIDTH|default(354) }};
   const OUT_H = {{ OUTPUT_HEIGHT|default(455) }};
-  const saveLabel = `<i class="bi bi-check-lg me-1"></i>Save Crop (${OUT_W}×${OUT_H})`;
+  const saveLabel = `<i class="bi bi-check-lg me-1"></i>Save Crop`;
   setCropButtonsEnabled(false);
   btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
   document.getElementById('cropStatus').textContent = 'Saving crop...';
@@ -846,14 +769,33 @@ document.getElementById('cropModal').addEventListener('hidden.bs.modal', functio
   _activateTab('original');
 });
 
+// ---- Keep the list position and unticked photos when the page reloads after a crop, upload or remove ----
+(function () {
+  const list = document.querySelector('.photo-scroll');
+  if (!list) return;
+  const key = 'photo-list-scroll:' + {{ [session.selected_conference.conf_id, status_filter, db_view, search, page, per_page]|join('|')|tojson }};
+  const nav = performance.getEntriesByType('navigation')[0];
+  try {
+    if (nav && nav.type === 'reload') {
+      list.scrollTop = Number(sessionStorage.getItem(key)) || 0;
+      const off = new Set(JSON.parse(sessionStorage.getItem(key + ':unticked') || '[]'));
+      document.querySelectorAll('.s3-select').forEach(cb => { if (off.has(cb.value)) cb.checked = false; });
+    }
+    window.addEventListener('pagehide', () => {
+      sessionStorage.setItem(key, list.scrollTop);
+      sessionStorage.setItem(key + ':unticked', JSON.stringify([...document.querySelectorAll('.s3-select:not(:checked)')].map(cb => cb.value)));
+    });
+  } catch (e) { /* storage blocked: the list simply starts at the top */ }
+})();
+
 // ---- S3 bulk upload (checked boxes only) ----
 let s3PollTimer = null;
 function getSelectedS3Ids() {
   return Array.from(document.querySelectorAll('.s3-select:checked')).map(cb => parseInt(cb.value, 10)).filter(n => !isNaN(n));
 }
 function updateSelectedCount() {
-  const boxes = Array.from(document.querySelectorAll('.s3-select'));
-  const checked = boxes.filter(cb => cb.checked);
+  let boxes = Array.from(document.querySelectorAll('.s3-select'));
+  let checked = boxes.filter(cb => cb.checked);
   const auto = checked.filter(cb => cb.dataset.status === 'AUTO_UPDATED').length;
   const manual = checked.filter(cb => cb.dataset.status === 'MANUAL_UPDATED').length;
   const badge = document.getElementById('s3-selected-count');
@@ -864,9 +806,53 @@ function updateSelectedCount() {
     const wrap = cb.closest('.s3-pick');
     if (wrap) wrap.classList.toggle('s3-off', !cb.checked);
   });
+  const removeBtn = document.getElementById('remove-selected-btn');
+  if (removeBtn) {
+    boxes = Array.from(document.querySelectorAll('.remove-select'));
+    checked = boxes.filter(cb => cb.checked);
+    removeBtn.disabled = checked.length === 0;
+    if (badge) badge.textContent = `${checked.length} selected`;
+  }
+  const all = document.getElementById('s3-check-all');
+  if (all) {
+    all.checked = boxes.length > 0 && checked.length === boxes.length;
+    all.indeterminate = checked.length > 0 && checked.length < boxes.length;
+    all.disabled = document.getElementById('s3-menu-btn').disabled = boxes.length === 0;
+  }
 }
 function setAllS3Checks(val) {
-  document.querySelectorAll('.s3-select').forEach(cb => { cb.checked = !!val; });
+  document.querySelectorAll('.s3-select, .remove-select').forEach(cb => { cb.checked = !!val; });
+  updateSelectedCount();
+}
+function invertS3Checks() {
+  document.querySelectorAll('.s3-select, .remove-select').forEach(cb => { cb.checked = !cb.checked; });
+  updateSelectedCount();
+}
+// Failed list: remove the ticked photos one by one, each backed up to Logs first.
+async function removeSelectedPhotos() {
+  const ids = Array.from(document.querySelectorAll('.remove-select:checked')).map(cb => cb.value);
+  if (!ids.length) return;
+  if (!confirm(`Remove ${ids.length} photo${ids.length > 1 ? 's' : ''}? These delegates will move to "No photo". You can bring a photo back from Logs.`)) return;
+  const btn = document.getElementById('remove-selected-btn');
+  const prog = document.getElementById('s3-progress');
+  const failed = [];
+  btn.disabled = true;
+  prog.style.display = 'block';
+  for (let i = 0; i < ids.length; i++) {
+    prog.textContent = `Removing ${i + 1} of ${ids.length}...`;
+    try {
+      const r = await fetch(`/photos/remove/${ids[i]}`, {method: 'POST'});
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.error || 'unknown error');
+      const box = document.querySelector(`.remove-select[value="${ids[i]}"]`);
+      box.closest('tr').remove();
+    } catch (err) {
+      failed.push(`ID ${ids[i]}: ${err.message}`);
+    }
+  }
+  if (!failed.length) { location.reload(); return; }
+  prog.innerHTML = '<span class="text-danger"></span>';
+  prog.firstChild.textContent = `${ids.length - failed.length} removed, ${failed.length} not removed. ${failed.join(' · ')}`;
   updateSelectedCount();
 }
 document.addEventListener('DOMContentLoaded', updateSelectedCount);
@@ -1023,36 +1009,33 @@ function removePhoto(delegateId, delegateNo, btn) {
 }
 
 // ---- Per-delegate photo status dropdown + save tick ----
-function savePhotoStatus(delegateId, btn) {  const sel = document.getElementById('ps-select-' + delegateId);
+// Saves as soon as a status is clicked. If saving fails, the old status comes back.
+function savePhotoStatus(delegateId, btn) {
+  if (btn.getAttribute('aria-pressed') === 'true') return;
+  const buttons = Array.from(btn.parentElement.querySelectorAll('button'));
+  const old = buttons.find(b => b.getAttribute('aria-pressed') === 'true');
   const msg = document.getElementById('ps-msg-' + delegateId);
-  const val = sel ? parseInt(sel.value, 10) : NaN;
-  if (isNaN(val) || ![0,1,2].includes(val)) { alert('Pick Pending / Done / Rejected first'); return; }
-  const orig = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
-  if (msg) { msg.style.display = 'inline'; msg.innerHTML = '<span class="text-muted">Saving...</span>'; }
+  const select = target => buttons.forEach(b => b.setAttribute('aria-pressed', String(b === target)));
+  const show = (cls, text) => { msg.style.display = 'block'; msg.className = 'small ' + cls; msg.textContent = text; };
+  select(btn);
+  buttons.forEach(b => { b.disabled = true; });
+  show('text-muted', 'Saving...');
   fetch(`/photos/update_status/${delegateId}`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({status: val})
+    body: JSON.stringify({status: Number(btn.dataset.value)})
   })
-  .then(r => r.json().then(d => ({ok: r.ok, data: d})))
-  .then(({ok, data}) => {
-    btn.disabled = false;
-    btn.innerHTML = orig;
-    if (ok && data.success) {
-      if (msg) msg.innerHTML = '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Saved</span>';
-      setTimeout(() => { if (msg) msg.style.display = 'none'; }, 2000);
-    } else {
-      if (msg) msg.innerHTML = '<span class="text-danger">Failed: ' + ((data && data.error) || 'unknown') + '</span>';
-    }
+  .then(r => r.json().then(d => { if (!r.ok || !d.success) throw new Error(d.error || 'unknown error'); }))
+  .then(() => {
+    show('text-success', 'Saved');
+    setTimeout(() => { msg.style.display = 'none'; }, 2000);
   })
   .catch(err => {
     console.error(err);
-    btn.disabled = false;
-    btn.innerHTML = orig;
-    if (msg) msg.innerHTML = '<span class="text-danger">Network error</span>';
-  });
+    select(old);
+    show('text-danger', 'Not saved: ' + err.message);
+  })
+  .finally(() => buttons.forEach(b => { b.disabled = false; }));
 }
 </script>
 

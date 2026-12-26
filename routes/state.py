@@ -171,3 +171,91 @@ def legacy_dirs():
     return (os.path.join(STORAGE_ROOT, 'preview'),
             os.path.join(STORAGE_ROOT, 'good'),
             os.path.join(STORAGE_ROOT, 'original'))
+
+
+# ---------------------------------------------------------------------------
+# Which photo a file on disk was made from. Photos are also changed and deleted
+# by other apps, so a file is only trusted while its note still names the photo
+# in the database:
+#   preview/<id>.manual   hand crop waiting for upload
+#   preview/<id>.auto     any other crop
+#   original/<id>.source  downloaded original
+# A note holds one photo name per line (an upload adds the new name).
+# ---------------------------------------------------------------------------
+def _note(conf_key, delegate_id, kind):
+    folder = conf_dirs(conf_key)[2 if kind == 'source' else 0]
+    return os.path.join(folder, f"{int(delegate_id)}.{kind}")
+
+
+def _noted_names(conf_key, delegate_id, kind):
+    try:
+        with open(_note(conf_key, delegate_id, kind), encoding='utf-8') as f:
+            return f.read().split('\n')
+    except OSError:
+        return None
+
+
+def _write_note(conf_key, delegate_id, kind, names):
+    with open(_note(conf_key, delegate_id, kind), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(name or '' for name in names))
+
+
+def _drop_note(conf_key, delegate_id, kind):
+    try:
+        os.remove(_note(conf_key, delegate_id, kind))
+    except OSError:
+        pass
+
+
+def mark_crop(conf_key, delegate_id, *names, by_hand=False):
+    kind, other = ('manual', 'auto') if by_hand else ('auto', 'manual')
+    _write_note(conf_key, delegate_id, kind, names)
+    _drop_note(conf_key, delegate_id, other)
+
+
+def forget_crop(conf_key, delegate_id):
+    _drop_note(conf_key, delegate_id, 'manual')
+    _drop_note(conf_key, delegate_id, 'auto')
+
+
+def _has_crop(conf_key, delegate_id):
+    return os.path.exists(os.path.join(conf_dirs(conf_key)[0], f"{int(delegate_id)}.jpg"))
+
+
+def is_manual_crop(conf_key, delegate_id, name):
+    """True when a hand crop of this very photo is waiting for upload."""
+    return (name or '') in (_noted_names(conf_key, delegate_id, 'manual') or ()) and _has_crop(conf_key, delegate_id)
+
+
+def is_crop_of(conf_key, delegate_id, name):
+    """True when the crop on disk was made from this very photo."""
+    if is_manual_crop(conf_key, delegate_id, name):
+        return True
+    return bool(name) and name in (_noted_names(conf_key, delegate_id, 'auto') or ()) and _has_crop(conf_key, delegate_id)
+
+
+def is_crop_outdated(conf_key, delegate_id, name):
+    """True when the crop on disk is known to be of another photo. Crops from
+    before the notes existed are unknown, not outdated."""
+    noted = [_noted_names(conf_key, delegate_id, kind) for kind in ('manual', 'auto')]
+    return any(n is not None for n in noted) and not is_crop_of(conf_key, delegate_id, name)
+
+
+def mark_original(conf_key, delegate_id, *names, path=None):
+    """Note the photo an original belongs to; with path, drop its older copies."""
+    if path:
+        folder = os.path.dirname(path)
+        for fname in os.listdir(folder):
+            if fname.startswith(f"{int(delegate_id)}_original") and fname != os.path.basename(path):
+                try:
+                    os.remove(os.path.join(folder, fname))
+                except OSError:
+                    pass
+    _write_note(conf_key, delegate_id, 'source', names)
+
+
+def is_original_of(conf_key, delegate_id, name, done=False):
+    """True when the original on disk may be shown for this photo. Without a
+    note only a Done row is trusted: its name is that of the uploaded crop."""
+    noted = _noted_names(conf_key, delegate_id, 'source')
+    return done if noted is None else (name or '') in noted

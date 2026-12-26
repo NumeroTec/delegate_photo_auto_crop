@@ -202,73 +202,15 @@ def _upload_one(conf_schema, did, conf_key, force=False, csv_w=None, logger=None
     counters. Returns (result, message) with result in UPLOADED / SKIPPED /
     FAILED. Failed items keep their crop status.
     """
-    entry = conf_state.get_entry(conf_schema, did)
+    from routes.photos import drop_outdated, load_entry
+    row = drop_outdated(conf_schema, did).get(did)
+    if not row:
+        return 'SKIPPED', 'delegate could not be read from the database'
+    # Nothing in memory: the photo was changed or deleted since it was cropped,
+    # or the app was restarted. Only a crop of the current photo may go up.
+    entry = conf_state.get_entry(conf_schema, did) or load_entry(conf_schema, conf_key, row)
     if not entry:
-        # DB views (?view=registered) can offer S3 upload for a cropped
-        # preview even when the in-memory store is empty (e.g. server
-        # restarted after cropping). Rebuild a minimal entry from disk + DB
-        # so the upload doesn't just SKIP with "photo not loaded".
-        try:
-            from db.database import get_connection as _get_conn
-            from services.photo_service import build_photo_url as _build_url
-            preview_dir, good_dir, original_dir = conf_state.conf_dirs(conf_key)
-            legacy_pv, legacy_gd, legacy_orig = (
-                os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage')), 'preview'),
-                os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage')), 'good'),
-                os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'storage')), 'original'),
-            )
-            found_pv, found_orig, found_url, rec = None, None, None, None
-            for d in (preview_dir, good_dir, legacy_pv, legacy_gd):
-                if d and os.path.exists(d):
-                    for fname in os.listdir(d):
-                        if fname.startswith(f"{did}.") and fname.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')):
-                            found_pv = os.path.join(d, fname)
-                            break
-                if found_pv:
-                    break
-            for d in (original_dir, legacy_orig):
-                if d and os.path.exists(d):
-                    for fname in os.listdir(d):
-                        if fname.startswith(f"{did}_original"):
-                            found_orig = os.path.join(d, fname)
-                            break
-                if found_orig:
-                    break
-            try:
-                _conn = _get_conn(database=conf_schema)
-                try:
-                    with _conn.cursor() as _cur:
-                        _cur.execute("SELECT delegate_id, delegate_no, full_name, email, mobile, del_img_path, del_img_filename, profile_photo_status FROM delegates WHERE delegate_id=%s", (did,))
-                        rec = _cur.fetchone()
-                finally:
-                    _conn.close()
-            except Exception:
-                rec = None
-            if not rec:
-                rec = {'delegate_id': did, 'full_name': f'Delegate {did}'}
-            try:
-                found_url = _build_url(rec.get('del_img_path'), rec.get('del_img_filename'))
-            except Exception:
-                found_url = None
-            if found_pv:
-                entry = conf_state.set_entry(conf_schema, did, {
-                    'record': rec,
-                    'preview_path': found_pv,
-                    'original_path': found_orig,
-                    'original_url': found_url,
-                    'status': 'AUTO_UPDATED',
-                    'detail': 'cropped to 354x455 (from disk)',
-                    'bbox': None,
-                    's3_status': 'PENDING',
-                    's3_key': None,
-                    's3_url': None,
-                    's3_error': '',
-                    'uploaded_at': None,
-                })
-        except Exception:
-            entry = None
-    if not entry:
-        return 'SKIPPED', 'photo not loaded'
+        return 'SKIPPED', 'photo was changed or deleted, run Start Processing again'
     # AUTO_UPDATED (auto crop) and MANUAL_UPDATED (manual crop) are eligible.
     # Once GOOD, never re-uploaded.
     if entry.get('status') not in ('AUTO_UPDATED', 'MANUAL_UPDATED', 'OK'):
@@ -297,6 +239,9 @@ def _upload_one(conf_schema, did, conf_key, force=False, csv_w=None, logger=None
 
         # DB: backup old row + point to new S3 (one txn, commit together)
         _backup_and_update(conf_schema, did, new_path, new_filename, conf_id=conf_id)
+
+        conf_state.mark_crop(conf_key, did, old_file, new_filename)
+        conf_state.mark_original(conf_key, did, old_file, new_filename)
 
         entry['s3_key'] = s3_key
         entry['s3_url'] = s3_url

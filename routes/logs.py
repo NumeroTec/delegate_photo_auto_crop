@@ -13,6 +13,7 @@ from flask import (Blueprint, render_template, request, redirect, url_for,
                    flash, session, jsonify)
 
 from db.database import get_connection
+from routes.page_values import page_values
 from services.photo_service import build_photo_url
 
 logs_bp = Blueprint('logs', __name__, url_prefix='/logs')
@@ -50,7 +51,7 @@ def _table_exists(conn, table):
         return cur.fetchone() is not None
 
 
-@logs_bp.route('/')
+@logs_bp.route('', methods=['GET', 'POST'])
 def logs_list():
     """Log preview list for the selected conference."""
     sel = _selected()
@@ -62,11 +63,12 @@ def logs_list():
         flash("Selected conference has no conf_schema.", "danger")
         return redirect(url_for('dashboard.dashboard'))
 
-    page = max(1, int(request.args.get('page', 1)))
-    per_page = int(request.args.get('per_page', 50))
+    values = page_values()
+    page = max(1, int(values.get('page', 1)))
+    per_page = int(values.get('per_page', 50))
     if per_page not in (25, 50, 100, 200):
         per_page = 50
-    search = request.args.get('q', '').strip()
+    search = values.get('q', '')
 
     logs, total, total_pages = [], 0, 1
     try:
@@ -246,6 +248,11 @@ def restore_log(log_id):
         try:
             from routes import state as conf_state
             entry = conf_state.get_entry(conf_schema, delegate_id)
+            if entry is not None and not conf_state.is_crop_of(
+                    (sel or {}).get('conf_key'), delegate_id, log_row.get('del_img_filename')):
+                # The crop is of another photo: wait for Start Processing
+                conf_state.processing_data.pop(conf_state.data_key(conf_schema, delegate_id), None)
+                entry = None
             if entry is not None:
                 rec = entry.get('record', {}) or {}
                 rec['del_img_path'] = log_row.get('del_img_path')
@@ -277,7 +284,4 @@ def restore_log(log_id):
         conn.close()
 
     # Preserve list filters on redirect
-    return redirect(url_for('logs.logs_list',
-                            page=request.args.get('page', 1),
-                            per_page=request.args.get('per_page', 50),
-                            q=request.args.get('q', '')))
+    return redirect(url_for('logs.logs_list'))
