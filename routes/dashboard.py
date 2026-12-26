@@ -203,10 +203,12 @@ def _process_photo(app, record, conf_schema, conf_key, force):
         preview_dir, _good, original_dir = conf_state.conf_dirs(conf_key)
         original = os.path.join(original_dir, f"{delegate_id}_original{os.path.splitext(url or '')[1]}")
         if not os.path.exists(original):
-            original = download_image(url, delegate_id, conf_key=conf_key)
+            original = download_image(url, delegate_id, conf_key=conf_key, name=record['del_img_filename'])
         return _new_entry(url, original, os.path.join(preview_dir, f"{delegate_id}.jpg"), 'MANUAL_UPDATED',
                           'manual crop 354x455', None, None, record), ('manual_updated',)
-    local_path = download_image(url, delegate_id, conf_key=conf_key)
+    # From here on the old crop no longer counts; a new one is noted below
+    conf_state.forget_crop(conf_key, delegate_id)
+    local_path = download_image(url, delegate_id, conf_key=conf_key, name=record['del_img_filename'])
     if not local_path:
         return _new_entry(url, None, None, 'FAILED', 'IMAGE_DOWNLOAD_ERROR', None, None, record), ('failed', 'errors')
 
@@ -218,6 +220,7 @@ def _process_photo(app, record, conf_schema, conf_key, force):
             and _is_exact_output_size(local_path)):
         try:
             preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
+            conf_state.mark_crop(conf_key, delegate_id, record['del_img_filename'])
         except Exception:
             preview_path = local_path
         entry = _new_entry(url, local_path, preview_path, 'GOOD', 'uploaded to S3', 1.0, None, record)
@@ -231,6 +234,7 @@ def _process_photo(app, record, conf_schema, conf_key, force):
     is_good, reason, good_bbox = is_passport_photo(local_path)
     if is_good:
         preview_path = copy_as_good(local_path, delegate_id, conf_key=conf_key)
+        conf_state.mark_crop(conf_key, delegate_id, record['del_img_filename'])
         return _new_entry(url, local_path, preview_path, 'GOOD', reason, 1.0, good_bbox, record), ('good',)
 
     # Auto crop to passport size
@@ -243,6 +247,7 @@ def _process_photo(app, record, conf_schema, conf_key, force):
         return _new_entry(url, local_path, None, 'FAILED', reason, confidence, bbox, record), counters
     try:
         preview_path = generate_passport_crop(local_path, bbox, delegate_id, conf_key=conf_key)
+        conf_state.mark_crop(conf_key, delegate_id, record['del_img_filename'])
         detail, _scale, _orig = _crop_zoom_detail(local_path, bbox)
         if preview_path and _previews_identical(local_path, preview_path):
             detail += " (minimal change - already close)"
@@ -284,6 +289,9 @@ def processing_worker(app, conf_id, conf_schema, conf_key=None, force=False):
 
             # Clear only THIS conference's entries (other conferences untouched)
             conf_state.clear_conference_data(conf_schema)
+            # Hand crops of Done delegates are not in this run but still wait for upload
+            from routes.photos import load_waiting_hand_crops
+            load_waiting_hand_crops(conf_schema, conf_key)
 
             def work(record):
                 try:
@@ -301,6 +309,7 @@ def processing_worker(app, conf_id, conf_schema, conf_key=None, force=False):
                         for name in counters:
                             st[name] += 1
                         st['processed'] += 1
+            conf_state.recount_processing_status(conf_schema)
         except Exception as e:
             app.logger.exception(f"Processing worker failed: {e}")
         finally:

@@ -248,6 +248,11 @@ def restore_log(log_id):
         try:
             from routes import state as conf_state
             entry = conf_state.get_entry(conf_schema, delegate_id)
+            if entry is not None and not conf_state.is_crop_of(
+                    (sel or {}).get('conf_key'), delegate_id, log_row.get('del_img_filename')):
+                # The crop is of another photo: wait for Start Processing
+                conf_state.processing_data.pop(conf_state.data_key(conf_schema, delegate_id), None)
+                entry = None
             if entry is not None:
                 rec = entry.get('record', {}) or {}
                 rec['del_img_path'] = log_row.get('del_img_path')

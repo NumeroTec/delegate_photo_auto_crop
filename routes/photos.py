@@ -105,13 +105,56 @@ def _all_records(conf_schema, delegate_id=None):
         return {}
 
 
-def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key=None):
+def drop_outdated(conf_schema, delegate_id=None):
+    """Forget results whose photo was changed or deleted since, e.g. by another
+    app. Returns the current rows ({} when the database could not be read)."""
+    rows = _all_records(conf_schema, delegate_id)
+    if rows:
+        entries = [conf_state.get_entry(conf_schema, delegate_id)] if delegate_id else conf_state.scoped_entries(conf_schema)
+        for entry in entries:
+            old = (entry or {}).get('record') or {}
+            row = rows.get(old.get('delegate_id'))
+            if row and (row.get('del_img_filename') or '') != (old.get('del_img_filename') or ''):
+                conf_state.processing_data.pop(conf_state.data_key(conf_schema, old['delegate_id']), None)
+    return rows
+
+
+def load_entry(conf_schema, conf_key, row):
+    """Entry for one crop on disk, or None when it is not of the current photo."""
+    did, photo = row['delegate_id'], row.get('del_img_filename')
+    if not conf_state.is_crop_of(conf_key, did, photo):
+        return None
+    from services.photo_service import build_photo_url
+    by_hand = conf_state.is_manual_crop(conf_key, did, photo)
+    return conf_state.set_entry(conf_schema, did, {
+        'record': row,
+        'preview_path': _find_preview_for(did, conf_key),
+        'original_path': _find_original(did, conf_key),
+        'original_url': build_photo_url(row.get('del_img_path'), photo),
+        'status': 'MANUAL_UPDATED' if by_hand else 'AUTO_UPDATED',
+        'detail': 'manual crop 354x455' if by_hand else 'cropped to 354x455',
+        'bbox': None, 's3_status': 'PENDING', 's3_key': None, 's3_url': None,
+        's3_error': '', 'uploaded_at': None,
+    })
+
+
+def load_waiting_hand_crops(conf_schema, conf_key):
+    preview_dir, _gd, original_dir = conf_state.conf_dirs(conf_key)
+    _scan_dir_for_entries(preview_dir, 'AUTO_UPDATED', conf_schema, '', original_dir, conf_key, only_manual=True)
+
+
+def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key=None, only_manual=False):
     """Scan one preview/good dir and register missing ids for this conference."""
     if not d or not os.path.exists(d):
         return
     names = os.listdir(d)
     if not names:
         return
+    if only_manual:
+        noted = {n[:-len('.manual')] for n in names if n.endswith('.manual')}
+        names = [n for n in names if os.path.splitext(n)[0] in noted]
+        if not names:
+            return
     records = _all_records(conf_schema)
     originals = _original_files((original_dir,))
     for fname in names:
@@ -128,7 +171,11 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
             continue
         rec = records.get(delegate_id)
         if not rec:
-            rec = {'delegate_id': delegate_id, 'full_name': f'Delegate {delegate_id}', 'delegate_no': delegate_id, 'email': '', 'mobile': '', 'del_img_filename': fname}
+            continue
+        photo = rec.get('del_img_filename')
+        by_hand = conf_state.is_manual_crop(conf_key, delegate_id, photo)
+        if not by_hand and (only_manual or not photo):
+            continue
         preview_path = os.path.join(d, fname)
         # Find original path if exists
         orig_path = originals.get(str(delegate_id))
@@ -145,7 +192,10 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
         db_status = str(rec.get('profile_photo_status'))
         restored_status, restored_detail = status, detail
         restored_s3_status, restored_s3_key, restored_s3_url = 'PENDING', None, None
-        if db_status == '2':
+        if by_hand and db_status != '1':
+            # Also for a Done row: the new crop is not uploaded yet
+            restored_status, restored_detail = 'MANUAL_UPDATED', 'manual crop 354x455'
+        elif db_status == '2':
             restored_status, restored_detail = 'GOOD', 'verified (status 2)'
             if _is_app_uploaded_row(rec, conf_key):
                 restored_detail = 'uploaded to S3'
@@ -153,8 +203,11 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
                 restored_s3_key = orig_url.split('.amazonaws.com/', 1)[1] if '.amazonaws.com/' in (orig_url or '') else None
         elif db_status == '1':
             restored_status, restored_detail = 'REJECTED', 'rejected (status 1)'
-        elif conf_state.is_manual_crop(conf_key, delegate_id, rec.get('del_img_filename')):
-            restored_status, restored_detail = 'MANUAL_UPDATED', 'manual crop 354x455'
+        elif not conf_state.is_crop_of(conf_key, delegate_id, photo):
+            # Pending, and the crop may be of an earlier photo: Start makes a new one
+            continue
+        if conf_state.is_crop_outdated(conf_key, delegate_id, photo):
+            preview_path = None
         conf_state.set_entry(conf_schema, delegate_id, {
             'record': rec,
             'preview_path': preview_path,
@@ -168,7 +221,7 @@ def _scan_dir_for_entries(d, status, conf_schema, detail, original_dir, conf_key
             's3_url': restored_s3_url,
             's3_error': '',
             'uploaded_at': None,
-            'from_disk': True,
+            'from_disk': restored_status != 'MANUAL_UPDATED',
         })
 
 
@@ -316,7 +369,8 @@ def _db_view_entries(conf_schema, conf_key, view):
         if flag == 2:
             # Verified/uploaded in the DB: show the local passport copy when
             # available (template falls back to the DB original URL).
-            preview_file = previews.get(str(did))
+            if not conf_state.is_crop_outdated(conf_key, did, rec.get('del_img_filename')):
+                preview_file = previews.get(str(did))
         elif fresh:
             mem_pv = (mem or {}).get('preview_path')
             if mem_pv and os.path.exists(mem_pv):
@@ -396,7 +450,7 @@ def _db_original_url(conf_schema, delegate_id):
         return None
 
 
-def _download_and_cache_original(url, delegate_id, conf_key, entry=None):
+def _download_and_cache_original(url, delegate_id, conf_key, entry=None, name=None):
     """Download remote original to this conference's ORIGINAL_DIR and serve it.
 
     Returns a Flask response (send_from_directory) on success, else None.
@@ -416,6 +470,7 @@ def _download_and_cache_original(url, delegate_id, conf_key, entry=None):
         save_path = os.path.join(original_dir, f"{delegate_id}_original{ext}")
         with open(save_path, 'wb') as f:
             f.write(resp.content)
+        conf_state.mark_original(conf_key, delegate_id, name or os.path.basename(url.split('?')[0]), path=save_path)
         if entry is not None:
             entry['original_path'] = save_path
             if not entry.get('original_url'):
@@ -453,6 +508,7 @@ def photos_list():
         per_page = 100
     search = values.get('q', '').lower()
 
+    drop_outdated(conf_schema)
     if db_view:
         # DB-backed view for dashboard overview cards: always matches DB counts.
         # Still warm the in-memory store from disk so the S3 upload worker
@@ -569,9 +625,16 @@ def serve_original_image(delegate_id):
     Never falls back to preview/crop – original must be original.
     """
     conf_schema, conf_key = _sel()
+    if not conf_schema:
+        abort(404)
+    entry = conf_state.get_entry(conf_schema, delegate_id)
+    row = (entry or {}).get('record') or _all_records(conf_schema, delegate_id).get(delegate_id) or {}
+    photo = row.get('del_img_filename')
     found = _find_original(delegate_id, conf_key)
-    if found:
+    if found and conf_state.is_original_of(conf_key, delegate_id, photo, done=str(row.get('profile_photo_status')) == '2'):
         return send_from_directory(os.path.dirname(found), os.path.basename(found))
+    if not photo:
+        abort(404)
     # Not cached – proxy download remote original. Resolve the URL from the
     # in-memory entry first, then straight from the DB (DB views such as
     # ?view=registered have no entry/cache before Start Processing runs).
@@ -582,7 +645,7 @@ def serve_original_image(delegate_id):
         if data is not None and url and not data.get('original_url'):
             data['original_url'] = url
     if url:
-        served = _download_and_cache_original(url, delegate_id, conf_key, entry=data)
+        served = _download_and_cache_original(url, delegate_id, conf_key, entry=data, name=photo)
         if served is not None:
             return served
         # If proxy download fails, serve the cropped preview as a last
@@ -614,22 +677,14 @@ def photo_info(delegate_id):
     conf_schema, conf_key = _sel()
     if not conf_schema:
         abort(404)
+    row = drop_outdated(conf_schema, delegate_id).get(delegate_id) or {}
     _ensure_photos_loaded(conf_schema, conf_key)
     data = conf_state.get_entry(conf_schema, delegate_id)
     if not data:
         # Fallback: try to build minimal entry from disk + DB even if preview missing
         found_preview = None
-        _pv, _gd, _od = conf_state.conf_dirs(conf_key)
-        for d in [_pv, _gd, LEGACY_PREVIEW, LEGACY_GOOD]:
-            if os.path.exists(d):
-                for fname in os.listdir(d):
-                    if fname.startswith(f"{delegate_id}."):
-                        cand = os.path.join(d, fname)
-                        if os.path.isfile(cand):
-                            found_preview = cand
-                            break
-                if found_preview:
-                    break
+        if conf_state.is_crop_of(conf_key, delegate_id, row.get('del_img_filename')):
+            found_preview = _find_preview_for(delegate_id, conf_key)
         # Build minimal record from THIS conference's DB first: DB views
         # (?view=registered etc.) list rows that were never processed, so
         # there may be no local preview/original file yet. As long as the
@@ -755,20 +810,25 @@ def manual_crop(delegate_id):
 
         # Also save uploaded original if provided as 'original_upload' for future use
         original_upload = request.files.get('original_upload')
+        new_original = None
         if original_upload:
             ext = os.path.splitext(original_upload.filename)[1] or '.jpg'
             orig_path = os.path.join(original_dir, f"{delegate_id}_original{ext}")
             original_upload.save(orig_path)
+            new_original = orig_path
 
         # Remember that this crop was made by hand, so Start Processing and a
         # restart leave it alone until it is uploaded
         db_record = _all_records(conf_schema, delegate_id).get(delegate_id) or {
             'delegate_id': delegate_id, 'full_name': f'Delegate {delegate_id}'}
-        conf_state.mark_manual_crop(conf_key, delegate_id, db_record.get('del_img_filename'))
+        conf_state.mark_crop(conf_key, delegate_id, db_record.get('del_img_filename'), by_hand=True)
+        if new_original:
+            conf_state.mark_original(conf_key, delegate_id, db_record.get('del_img_filename'), path=new_original)
 
         # Update keyed entry
         data = conf_state.get_entry(conf_schema, delegate_id)
         if data:
+            data['record'] = db_record
             data['preview_path'] = output_path
             data['status'] = 'MANUAL_UPDATED'
             data['detail'] = 'manual crop 354x455'
@@ -821,6 +881,8 @@ def upload_original(delegate_id):
         _pv, _gd, original_dir = conf_state.conf_dirs(conf_key)
         save_path = os.path.join(original_dir, f"{delegate_id}_original{ext}")
         f.save(save_path)
+        row = _all_records(conf_schema, delegate_id).get(delegate_id) or {}
+        conf_state.mark_original(conf_key, delegate_id, row.get('del_img_filename'), path=save_path)
         # Update keyed entry original_path
         data = conf_state.get_entry(conf_schema, delegate_id)
         if data:
@@ -875,9 +937,15 @@ def update_photo_status(delegate_id):
             if new_status == 0:
                 before = entry.pop('crop_result', None)
                 preview = entry.get('preview_path')
-                if before is None and entry.get('s3_status') != 'UPLOADED' and preview and os.path.exists(preview):
-                    by_hand = conf_state.is_manual_crop(conf_key, delegate_id, rec.get('del_img_filename'))
-                    before = ('MANUAL_UPDATED', 'manual crop 354x455') if by_hand else ('AUTO_UPDATED', 'cropped to 354x455')
+                if before is None and entry.get('s3_status') != 'UPLOADED':
+                    photo = rec.get('del_img_filename')
+                    if conf_state.is_manual_crop(conf_key, delegate_id, photo):
+                        before = ('MANUAL_UPDATED', 'manual crop 354x455')
+                    elif preview and conf_state.is_crop_of(conf_key, delegate_id, photo):
+                        before = ('AUTO_UPDATED', 'cropped to 354x455')
+                    else:
+                        # No crop of this photo: it waits for Start Processing
+                        conf_state.processing_data.pop(conf_state.data_key(conf_schema, delegate_id), None)
                 if before and entry.get('status') in ('GOOD', 'REJECTED'):
                     entry['status'], entry['detail'] = before
             elif new_status == 2:
@@ -986,8 +1054,11 @@ def remove_photo(delegate_id):
         pv = _find_preview_for(delegate_id, conf_key)
         if pv:
             targets.append(pv)
+        _od = conf_state.conf_dirs(conf_key)[2]
+        targets += [os.path.join(_od, n) for n in os.listdir(_od)
+                    if n.startswith((f"{delegate_id}_original", f"{delegate_id}.source"))]
         og = _find_original(delegate_id, conf_key)
-        if og:
+        if og and og not in targets:
             targets.append(og)
         # good-copy may differ from preview path
         try:

@@ -51,7 +51,7 @@ def build_photo_url(del_img_path, del_img_filename):
     full_path = path + '/' + filename if path else filename
     return urljoin(base, full_path)
 
-def download_image(url, delegate_id, conf_key=None):
+def download_image(url, delegate_id, conf_key=None, name=None):
     """Download image from url and save to original directory.
     Keeps preview separate so manual crop can choose original vs cropped.
     When conf_key is given the file goes to storage/<conf_key>/original/
@@ -78,6 +78,9 @@ def download_image(url, delegate_id, conf_key=None):
         local_path = os.path.join(target_dir, f"{delegate_id}_original{ext}")
         with open(local_path, 'wb') as f:
             f.write(resp.content)
+        if conf_key:
+            from routes.state import mark_original
+            mark_original(conf_key, delegate_id, name or os.path.basename(url.split('?')[0]), path=local_path)
         # Also keep a copy in preview dir for legacy fallback (if needed pre-crop)
         # but do not overwrite preview crop; just ensure original exists
         return local_path
